@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GRBL Laser Sender</title>
+<style>
+  :root {
+    --bg: #12151c; --card: #1c212b; --border: #2e3646;
+    --text: #e2e8f0; --muted: #94a3b8; --primary: #3b82f6;
+    --danger: #ef4444; --danger-hover: #dc2626; --success: #10b981;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { background: var(--bg); color: var(--text); margin: 0; padding: 24px; display: flex; justify-content: center; }
+  .container { width: 100%; max-width: 800px; display: flex; flex-direction: column; gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    background: #252b38; border: 1px solid var(--border);
+  }
+  .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; }
+  .status-online .status-dot { background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .status-run .status-dot { background: var(--primary); box-shadow: 0 0 8px var(--primary); }
+  .status-error .status-dot { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  .port-err-text { font-size: 12px; color: #fca5a5; margin-top: 8px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  select, input[type="number"], button {
+    padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #252b38; color: var(--text); font-size: 14px;
+  }
+  select, button { cursor: pointer; }
+  select { flex: 1; min-width: 160px; }
+  button:hover:not(:disabled) { filter: brightness(1.15); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-sm { padding: 5px 10px; font-size: 12px; }
+  .btn-primary { background: var(--primary); border-color: var(--primary); font-weight: 600; }
+  .btn-home { background: #0f766e; border-color: #0f766e; font-weight: 600; }
+  .btn-estop {
+    background: var(--danger); border-color: var(--danger); color: #fff;
+    font-weight: 700; font-size: 15px; padding: 11px 20px; margin-left: auto;
+    box-shadow: 0 0 15px rgba(239, 68, 68, 0.35);
+  }
+  .btn-estop:hover { background: var(--danger-hover); }
+  .dropzone {
+    border: 2px dashed var(--border); border-radius: 10px; padding: 28px 20px;
+    text-align: center; color: var(--muted); transition: 0.2s; cursor: pointer;
+  }
+  .dropzone.dragover { border-color: var(--primary); background: rgba(59, 130, 246, 0.08); color: var(--text); }
+  .file-name { margin-top: 8px; color: var(--success); font-weight: 600; font-size: 14px; }
+  .img-panel {
+    margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);
+    display: none; gap: 16px; flex-wrap: wrap; align-items: flex-start;
+  }
+  .img-preview-wrap {
+    background: #0b0d12; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; display: flex; flex-direction: column; align-items: center;
+  }
+  #previewCanvas { max-width: 220px; max-height: 220px; background: #fff; border-radius: 4px; }
+  .img-dims { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .img-controls { flex: 1; min-width: 260px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .field input, .field select { width: 100%; min-width: 0; }
+  .preview-modal {
+    display: none; margin-top: 14px; background: #0b0d12;
+    border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+  }
+  .preview-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; gap: 8px;
+  }
+  #gcodeCanvas {
+    width: 100%; height: 360px; background: #07090d;
+    border: 1px solid #1e293b; border-radius: 6px; display: block;
+  }
+  .progress-wrap { background: #0f1218; border-radius: 8px; height: 26px; overflow: hidden; border: 1px solid var(--border); position: relative; }
+  .progress-bar { background: var(--success); height: 100%; width: 0%; transition: width 0.25s; }
+  .progress-text {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 600; text-shadow: 0 1px 2px #000;
+  }
+  .time-row {
+    display: flex; justify-content: space-between; margin-top: 10px;
+    font-size: 13.5px; color: var(--muted); font-family: ui-monospace, monospace;
+  }
+  .time-val { color: var(--text); font-weight: 600; }
+  .error-card { border-color: rgba(239, 68, 68, 0.45); }
+  .error-box {
+    background: #180c0e; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px;
+    min-height: 70px; max-height: 150px; overflow-y: auto; padding: 10px 12px;
+    font-family: ui-monospace, monospace; font-size: 12.5px; line-height: 1.5;
+    color: #fca5a5; white-space: pre-wrap; margin-top: 10px;
+  }
+  .error-empty { color: #64748b; font-style: italic; }
+  .log-box {
+    background: #0b0d12; border: 1px solid var(--border); border-radius: 8px;
+    height: 220px; overflow-y: auto; padding: 12px; font-family: ui-monospace, monospace;
+    font-size: 12.5px; line-height: 1.5; color: #cbd5e1; white-space: pre-wrap; margin-top: 10px;
+  }
+  .btn-zero { background: #b45309; border-color: #b45309; color: #fff; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <div class="header-row">
+      <h1>Управление GRBL / Лазерным гравером</h1>
+      <div id="statusBadge" class="status-badge">
+        <span class="status-dot"></span>
+        <span id="statusText">Проверка...</span>
+      </div>
+    </div>
+    <div class="row">
+      <select id="portSelect" onchange="checkPort()"><option value="">Загрузка портов...</option></select>
+      <select id="baudSelect" style="max-width: 115px;" onchange="checkPort()">
+        <option value="115200" selected>115200</option>
+        <option value="250000">250000</option>
+        <option value="9600">9600</option>
+      </select>
+      <button onclick="loadPorts()" title="Обновить список портов">↻</button>
+      <button class="btn-home" id="btnHome" onclick="sendCmd('$H')">⌂ Home ($H)</button>
+      <button id="btnUnlock" onclick="sendCmd('$X')">🔓 Unlock</button>
+      <button class="btn-estop" onclick="emergencyStop()">🛑 СТОП</button>
+    </div>
+    <div class="row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);">
+      <span style="font-size: 13px; color: var(--muted);">Нулевая точка (левый нижний угол, мм):</span>
+      <label style="font-size: 13px; color: var(--muted);">X:</label>
+      <input type="number" id="originX" value="40" step="0.1" style="width: 85px;" onchange="saveOrigin()">
+      <label style="font-size: 13px; color: var(--muted);">Y:</label>
+      <input type="number" id="originY" value="60" step="0.1" style="width: 85px;" onchange="saveOrigin()">
+      <button class="btn-zero" id="btnSetZero" onclick="applyOrigin()">📍 Задать ноль</button>
+      <button id="btnGoZero" onclick="goOrigin()">🎯 В ноль</button>
+    </div>
+    <div id="portErrText" class="port-err-text"></div>
+  </div>
+
+  <div class="card">
+    <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
+      Перетащите файл <b>.gcode</b> / <b>.nc</b> или картинку <b>.png / .jpg</b> сюда
+      <div id="fileName" class="file-name"></div>
+    </div>
+    <input type="file" id="fileInput" accept=".gcode,.nc,.gc,.txt,.png,.jpg,.jpeg,.bmp" style="display:none" onchange="handleFile(this.files[0])">
+
+    <div id="imgPanel" class="img-panel">
+      <div class="img-preview-wrap">
+        <canvas id="previewCanvas"></canvas>
+        <div id="imgDims" class="img-dims"></div>
+      </div>
+      <div class="img-controls">
+        <div class="field">
+          <label>Ширина (мм):</label>
+          <input type="number" id="imgWidth" value="60" min="5" max="1000" step="1" oninput="updateDims()">
+        </div>
+        <div class="field">
+          <label>Высота (мм, авто):</label>
+          <input type="number" id="imgHeight" value="60" readonly>
+        </div>
+        <div class="field">
+          <label>Скорость (мм/мин):</label>
+          <input type="number" id="imgFeed" value="1500" min="50" max="20000" step="50">
+        </div>
+        <div class="field">
+          <label>Мощность S max:</label>
+          <input type="number" id="imgPower" value="1000" min="1" max="10000" step="10">
+        </div>
+        <div class="field">
+          <label>Шаг строк (мм):</label>
+          <input type="number" id="imgStep" value="0.05" min="0.01" max="1.0" step="0.01" oninput="updateDims()">
+        </div>
+        <div class="field">
+          <label>Режим:</label>
+          <select id="imgMode">
+            <option value="bw" selected>Ч/Б порог (50%)</option>
+            <option value="gray">Полутона (M4)</option>
+          </select>
+        </div>
+        <div class="row" style="grid-column: span 2; margin-top: 4px;">
+          <button class="btn-home" onclick="convertImageToGcode()" style="flex: 1;">⚙ Сгенерировать G-code</button>
+          <button id="btnDownloadGcode" onclick="downloadGcode()" disabled>⬇ Скачать .gcode</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top: 14px; justify-content: flex-end;">
+      <button id="btnPreviewGcode" onclick="toggleGcodePreview()" disabled>👁 Предпросмотр G-code</button>
+      <button class="btn-primary" id="btnStart" onclick="startJob()" disabled>▶ Запустить гравировку</button>
+    </div>
+
+    <div id="gcodePreviewBox" class="preview-modal">
+      <div class="preview-header">
+        <span id="gcodeBoundsText">Габариты: —</span>
+        <label style="cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+          <input type="checkbox" id="showTravels" onchange="renderGcodePreview()"> Показывать холостые ходы (G0)
+        </label>
+      </div>
+      <canvas id="gcodeCanvas"></canvas>
+    </div>
+  </div>
+
+  <div class="card error-card">
+    <div class="row" style="justify-content: space-between;">
+      <h2 style="color: #fca5a5;">⚠ Ошибки и тревоги GRBL (<span id="errCount">0</span>)</h2>
+      <button class="btn-sm" onclick="clearErrors()">Очистить</button>
+    </div>
+    <div class="error-box" id="errorBox"><span class="error-empty">Ошибок со стороны контроллера нет</span></div>
+  </div>
+
+  <div class="card">
+    <div class="progress-wrap">
+      <div class="progress-bar" id="progressBar"></div>
+      <div class="progress-text" id="progressText">0.0% (0 / 0)</div>
+    </div>
+    <div class="time-row">
+      <div>Прошло: <span class="time-val" id="elapsedText">00:00:00</span></div>
+      <div>Осталось: <span class="time-val" id="etaText">--:--:--</span></div>
+    </div>
+    <div class="log-box" id="logBox"></div>
+  </div>
+</div>
+<script>
+let selectedFile = null;
+let loadedImage = null;
+let loadedImageName = 'image';
+
+async function loadPorts() {
+  const res = await fetch('/api/ports');
+  const data = await res.json();
+  const sel = document.getElementById('portSelect');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  if (data.ports.length === 0) {
+    sel.innerHTML = '<option value="">Порты не найдены</option>';
+  } else {
+    data.ports.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p; opt.textContent = p;
+      if (p === prev) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+  await checkPort();
+}
+
+async function checkPort() {
+  const port = document.getElementById('portSelect').value;
+  const baud = document.getElementById('baudSelect').value;
+  await fetch('/api/check_port', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({port, baud})
+  });
+}
+
+function handleFile(file) {
+  if (!file) return;
+  const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|bmp)$/i.test(file.name);
+
+  if (isImg) {
+    selectedFile = null;
+    document.getElementById('btnStart').disabled = true;
+    document.getElementById('btnPreviewGcode').disabled = true;
+    document.getElementById('btnDownloadGcode').disabled = true;
+    document.getElementById('gcodePreviewBox').style.display = 'none';
+    loadedImageName = file.name.replace(/\.[^.]+$/, '');
+
+    const reader = new FileReader();
+    reader.onload = e => {
+      const img = new Image();
+      img.onload = () => {
+        loadedImage = img;
+        const canvas = document.getElementById('previewCanvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+
+        document.getElementById('imgPanel').style.display = 'flex';
+        document.getElementById('fileName').textContent = `Изображение: ${file.name} (${img.width}x${img.height} px)`;
+        updateDims();
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  } else {
+    loadedImage = null;
+    document.getElementById('imgPanel').style.display = 'none';
+    selectedFile = file;
+    document.getElementById('fileName').textContent = `G-code: ${file.name} (${(file.size/1024).toFixed(1)} КБ)`;
+    document.getElementById('btnStart').disabled = false;
+    document.getElementById('btnPreviewGcode').disabled = false;
+    if (document.getElementById('gcodePreviewBox').style.display === 'block') renderGcodePreview();
+  }
+}
+
+function updateDims() {
+  if (!loadedImage) return;
+  const w = parseFloat(document.getElementById('imgWidth').value) || 60;
+  const step = parseFloat(document.getElementById('imgStep').value) || 0.05;
+  const h = +(w * (loadedImage.height / loadedImage.width)).toFixed(2);
+  document.getElementById('imgHeight').value = h;
+  const cols = Math.round(w / step);
+  const rows = Math.round(h / step);
+  document.getElementById('imgDims').textContent = `Сетка: ${cols} × ${rows} пикс.`;
+}
+
+function convertImageToGcode() {
+  if (!loadedImage) return;
+  const wMm = parseFloat(document.getElementById('imgWidth').value) || 60;
+  const hMm = parseFloat(document.getElementById('imgHeight').value) || 60;
+  const feed = parseInt(document.getElementById('imgFeed').value) || 1500;
+  const travelFeed = Math.max(feed, 3500); // Плавный быстрый холостой ход без ударов
+  const sMax = parseInt(document.getElementById('imgPower').value) || 1000;
+  const step = parseFloat(document.getElementById('imgStep').value) || 0.05;
+  const mode = document.getElementById('imgMode').value;
+
+  const cols = Math.max(1, Math.round(wMm / step));
+  const rows = Math.max(1, Math.round(hMm / step));
+
+  const off = document.createElement('canvas');
+  off.width = cols;
+  off.height = rows;
+  const ctx = off.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, cols, rows);
+  ctx.drawImage(loadedImage, 0, 0, cols, rows);
+  const data = ctx.getImageData(0, 0, cols, rows).data;
+
+  // Включаем M4 S0 один раз в начале — GRBL не будет прерывать планировщик на M4/M5
+  const gcode = [
+    '; Generated by GRBL Web Sender (Smooth Motion)',
+    'G21',
+    'G90',
+    'G54',
+    'M4 S0'
+  ];
+
+  for (let r = 0; r < rows; r++) {
+    const imgY = rows - 1 - r;
+    const yPos = +(r * step).toFixed(3);
+    const leftToRight = (r % 2 === 0);
+
+    const powers = new Array(cols);
+    let firstBurn = -1;
+    let lastBurn = -1;
+
+    for (let c = 0; c < cols; c++) {
+      const idx = (imgY * cols + c) * 4;
+      const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      let p = 0;
+      if (mode === 'bw') {
+        p = lum < 128 ? sMax : 0;
+      } else {
+        p = Math.round(((255 - lum) / 255) * sMax);
+        if (p < sMax * 0.02) p = 0;
+      }
+      powers[c] = p;
+      if (p > 0) {
+        if (firstBurn === -1) firstBurn = c;
+        lastBurn = c;
+      }
+    }
+
+    if (firstBurn === -1) continue;
+
+    const startCol = leftToRight ? firstBurn : lastBurn;
+    const endCol = leftToRight ? lastBurn : firstBurn;
+    const startX = +(leftToRight ? startCol * step : (startCol + 1) * step).toFixed(3);
+
+    // Переезд на новую строку с нулевой мощностью S0 без выключения режима M4
+    gcode.push(`G1 X${startX} Y${yPos} S0 F${travelFeed}`);
+
+    let curP = powers[startCol];
+    let c = startCol;
+
+    while (leftToRight ? c <= endCol : c >= endCol) {
+      const nextC = leftToRight ? c + 1 : c - 1;
+      const inRange = leftToRight ? nextC <= endCol : nextC >= endCol;
+      const nextP = inRange ? powers[nextC] : -1;
+
+      if (nextP !== curP) {
+        const targetX = +((leftToRight ? c + 1 : c) * step).toFixed(3);
+        const segFeed = (curP === 0) ? travelFeed : feed;
+        gcode.push(`G1 X${targetX} S${curP} F${segFeed}`);
+        curP = nextP;
+      }
+      c = nextC;
+    }
+  }
+
+  gcode.push('M5', 'G0 X0 Y0');
+
+  const blob = new Blob([gcode.join('\n')], { type: 'text/plain' });
+  selectedFile = new File([blob], `${loadedImageName}.gcode`, { type: 'text/plain' });
+
+  document.getElementById('fileName').textContent =
+    `G-code готов: ${selectedFile.name} (${gcode.length} строк, ${(selectedFile.size / 1024).toFixed(1)} КБ)`;
+  document.getElementById('btnStart').disabled = false;
+  document.getElementById('btnPreviewGcode').disabled = false;
+  document.getElementById('btnDownloadGcode').disabled = false;
+  if (document.getElementById('gcodePreviewBox').style.display === 'block') renderGcodePreview();
+}
+
+function toggleGcodePreview() {
+  const box = document.getElementById('gcodePreviewBox');
+  if (box.style.display === 'block') {
+    box.style.display = 'none';
+  } else {
+    box.style.display = 'block';
+    renderGcodePreview();
+  }
+}
+
+async function renderGcodePreview() {
+  if (!selectedFile) return;
+  const text = await selectedFile.text();
+  const lines = text.split(/\r?\n/);
+
+  let x = 0, y = 0, mode = 0, laserOn = false, power = 0;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const segs = [];
+
+  for (let raw of lines) {
+    const line = raw.split(';')[0].trim().toUpperCase();
+    if (!line) continue;
+
+    if (/\bG0\b|\bG00\b/.test(line)) mode = 0;
+    if (/\bG1\b|\bG01\b/.test(line)) mode = 1;
+    if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserOn = true;
+    if (/\bM5\b|\bM05\b/.test(line)) { laserOn = false; power = 0; }
+
+    const sMatch = line.match(/S([0-9.]+)/);
+    if (sMatch) power = parseFloat(sMatch[1]);
+
+    const xMatch = line.match(/X([-0-9.]+)/);
+    const yMatch = line.match(/Y([-0-9.]+)/);
+    const nx = xMatch ? parseFloat(xMatch[1]) : x;
+    const ny = yMatch ? parseFloat(yMatch[1]) : y;
+
+    if (nx !== x || ny !== y) {
+      const burn = (mode === 1 && laserOn && power > 0);
+      segs.push({ x1: x, y1: y, x2: nx, y2: ny, burn });
+      if (burn) {
+        if (x < minX) minX = x;
+        if (nx < minX) minX = nx;
+        if (x > maxX) maxX = x;
+        if (nx > maxX) maxX = nx;
+        if (y < minY) minY = y;
+        if (ny < minY) minY = ny;
+        if (y > maxY) maxY = y;
+        if (ny > maxY) maxY = ny;
+      }
+      x = nx; y = ny;
+    }
+  }
+
+  if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 10; maxY = 10; }
+  const w = +(maxX - minX).toFixed(2);
+  const h = +(maxY - minY).toFixed(2);
+  document.getElementById('gcodeBoundsText').textContent =
+    `Прожиг: X [${minX.toFixed(1)} .. ${maxX.toFixed(1)}] мм, Y [${minY.toFixed(1)} .. ${maxY.toFixed(1)}] мм (${w} × ${h} мм)`;
+
+  const canvas = document.getElementById('gcodeCanvas');
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width || 720;
+  canvas.height = 360;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#07090d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const pad = 24;
+  const scale = Math.min((canvas.width - pad * 2) / (w || 1), (canvas.height - pad * 2) / (h || 1));
+  const toCx = px => pad + (px - minX) * scale;
+  const toCy = py => canvas.height - pad - (py - minY) * scale;
+
+  ctx.strokeStyle = '#131926';
+  ctx.lineWidth = 1;
+  for (let gx = Math.floor(minX / 10) * 10; gx <= maxX; gx += 10) {
+    ctx.beginPath(); ctx.moveTo(toCx(gx), 0); ctx.lineTo(toCx(gx), canvas.height); ctx.stroke();
+  }
+  for (let gy = Math.floor(minY / 10) * 10; gy <= maxY; gy += 10) {
+    ctx.beginPath(); ctx.moveTo(0, toCy(gy)); ctx.lineTo(canvas.width, toCy(gy)); ctx.stroke();
+  }
+
+  const showTravels = document.getElementById('showTravels').checked;
+  for (const s of segs) {
+    if (!s.burn && !showTravels) continue;
+    ctx.beginPath();
+    ctx.moveTo(toCx(s.x1), toCy(s.y1));
+    ctx.lineTo(toCx(s.x2), toCy(s.y2));
+    if (s.burn) {
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = Math.max(1, 0.05 * scale);
+    } else {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 0.8;
+    }
+    ctx.stroke();
+  }
+}
+
+function downloadGcode() {
+  if (!selectedFile) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(selectedFile);
+  a.download = selectedFile.name;
+  a.click();
+}
+
+const dz = document.getElementById('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('dragover');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+
+function saveOrigin() {
+  localStorage.setItem('grbl_origin_x', document.getElementById('originX').value);
+  localStorage.setItem('grbl_origin_y', document.getElementById('originY').value);
+}
+
+function loadOrigin() {
+  const ox = localStorage.getItem('grbl_origin_x');
+  const oy = localStorage.getItem('grbl_origin_y');
+  if (ox !== null) document.getElementById('originX').value = ox;
+  if (oy !== null) document.getElementById('originY').value = oy;
+}
+
+async function applyOrigin() {
+  saveOrigin();
+  const ox = parseFloat(document.getElementById('originX').value) || 0;
+  const oy = parseFloat(document.getElementById('originY').value) || 0;
+  // Записываем рабочее смещение G54 (P1) относительно машинного нуля
+  await sendCmd(`G10 L2 P1 X${ox} Y${oy}`);
+}
+
+async function goOrigin() {
+  await applyOrigin();
+  await sendCmd('G90');
+  await sendCmd('G0 X0 Y0');
+}
+
+async function sendCmd(cmd) {
+  const port = document.getElementById('portSelect').value;
+  const baud = document.getElementById('baudSelect').value;
+  await fetch('/api/command', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({port, baud, cmd})
+  });
+  await checkPort();
+}
+
+async function startJob() {
+  const port = document.getElementById('portSelect').value;
+  const baud = document.getElementById('baudSelect').value;
+  if (!port || !selectedFile) return;
+  const form = new FormData();
+  form.append('port', port);
+  form.append('baud', baud);
+  form.append('file', selectedFile);
+  const res = await fetch('/api/start', { method: 'POST', body: form });
+  const data = await res.json();
+  if (!data.ok) alert(data.msg);
+}
+
+async function emergencyStop() {
+  const port = document.getElementById('portSelect').value;
+  const baud = document.getElementById('baudSelect').value;
+  await fetch('/api/estop', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({port, baud})
+  });
+}
+
+async function clearErrors() {
+  await fetch('/api/clear_errors', { method: 'POST' });
+}
+
+async function pollStatus() {
+  try {
+    const res = await fetch('/api/status');
+    const st = await res.json();
+
+    const badge = document.getElementById('statusBadge');
+    const statusText = document.getElementById('statusText');
+    const portErrText = document.getElementById('portErrText');
+
+    badge.className = 'status-badge';
+    if (st.running) {
+      badge.classList.add('status-run');
+      statusText.textContent = 'В работе (Run)';
+    } else if (!st.connected || st.device_state.toLowerCase().includes('alarm') || st.device_state.toLowerCase().includes('error')) {
+      badge.classList.add('status-error');
+      statusText.textContent = st.device_state;
+    } else {
+      badge.classList.add('status-online');
+      statusText.textContent = `Подключен (${st.device_state})`;
+    }
+    portErrText.textContent = st.port_error ? `Ошибка порта: ${st.port_error}` : '';
+
+    document.getElementById('progressBar').style.width = st.progress + '%';
+    document.getElementById('progressText').textContent =
+      `${st.progress}% (${st.current_line} / ${st.total_lines} строк)`;
+    document.getElementById('elapsedText').textContent = st.elapsed;
+    document.getElementById('etaText').textContent = st.eta;
+
+    document.getElementById('btnStart').disabled = st.running || !selectedFile;
+    document.getElementById('btnHome').disabled = st.running;
+    document.getElementById('btnUnlock').disabled = st.running;
+    const estopBtn = document.querySelector('.btn-estop');
+    if (estopBtn) estopBtn.textContent = st.running ? '🛑 СТОП / Отменить' : '🛑 СТОП';
+    document.getElementById('btnSetZero').disabled = st.running;
+    document.getElementById('btnGoZero').disabled = st.running;
+
+    const errBox = document.getElementById('errorBox');
+    document.getElementById('errCount').textContent = st.grbl_errors.length;
+    if (st.grbl_errors.length === 0) {
+      errBox.innerHTML = '<span class="error-empty">Ошибок со стороны контроллера нет</span>';
+    } else {
+      errBox.textContent = st.grbl_errors.join('\n');
+      errBox.scrollTop = errBox.scrollHeight;
+    }
+
+    const logBox = document.getElementById('logBox');
+    const atBottom = logBox.scrollHeight - logBox.clientHeight <= logBox.scrollTop + 20;
+    logBox.textContent = st.logs.join('\n');
+    if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+  } catch (e) {}
+}
+
+loadOrigin();
+loadPorts();
+setInterval(pollStatus, 500);
+setInterval(checkPort, 5000);
+</script>
+</body>
+</html>

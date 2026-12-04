@@ -1,0 +1,431 @@
+import time
+import threading
+import serial
+import serial.tools.list_ports
+from flask import Flask, request, jsonify, render_template
+
+app = Flask(__name__)
+
+GRBL_CODES = {
+    "ALARM:1": "Сработал концевик (Hard limit)",
+    "ALARM:2": "Выход за пределы поля (Soft limit)",
+    "ALARM:3": "Сброс во время движения (Abort)",
+    "ALARM:8": "Ошибка парковки (Homing fail)",
+    "ALARM:9": "Ошибка парковки (Концевик не найден)",
+    "error:1": "Неверный формат команды G-code",
+    "error:2": "Неверный числовой формат",
+    "error:3": "Неизвестная команда $ GRBL",
+    "error:8": "Доступно только в режиме простоя (Idle)",
+    "error:9": "Заблокировано тревогой — нажмите Unlock ($X)",
+    "error:20": "Неподдерживаемая команда G-code",
+    "error:22": "Не задана скорость подачи (Feed rate)",
+    "error:24": "Две команды одной группы в строке"
+}
+
+state = {
+    "running": False,
+    "busy": False,
+    "stop_requested": False,
+    "connected": False,
+    "device_state": "Не проверено",
+    "wpos": "0.00, 0.00",
+    "mpos": "0.00, 0.00",
+    "wco": [0.0, 0.0],
+    "port_error": "",
+    "progress": 0.0,
+    "current_line": 0,
+    "total_lines": 0,
+    "start_time": None,
+    "elapsed_sec": 0,
+    "eta_sec": None,
+    "logs": [],
+    "grbl_errors": [],
+    "ser": None
+}
+lock = threading.Lock()
+
+
+def explain_grbl_code(raw_line):
+    for code, desc in GRBL_CODES.items():
+        if raw_line.startswith(code):
+            return f"{raw_line} — {desc}"
+    return raw_line
+
+
+def add_log(msg):
+    ts = time.strftime("%H:%M:%S")
+    entry = f"[{ts}] {msg}"
+    with lock:
+        state["logs"].append(entry)
+        if len(state["logs"]) > 300:
+            state["logs"].pop(0)
+    print(entry, flush=True)
+
+
+def add_grbl_error(raw_msg, context=""):
+    ts = time.strftime("%H:%M:%S")
+    explained = explain_grbl_code(raw_msg)
+    prefix = f"[{ts}] ({context}) " if context else f"[{ts}] "
+    entry = prefix + explained
+    with lock:
+        state["grbl_errors"].append(entry)
+        if len(state["grbl_errors"]) > 100:
+            state["grbl_errors"].pop(0)
+    add_log(f"!!! ОШИБКА GRBL: {explained}")
+
+
+def format_duration(seconds):
+    if seconds is None or seconds < 0:
+        return "--:--:--"
+    sec = int(seconds)
+    return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}:{sec % 60:02d}"
+
+
+def parse_status_line(reply):
+    if "<" not in reply or "|" not in reply:
+        return
+    inner = reply.split("<")[1].split(">")[0]
+    parts = inner.split("|")
+    raw_st = parts[0]
+    state_map = {
+        "Idle": "Готов (Idle)",
+        "Run": "В работе (Run)",
+        "Hold": "Пауза (Hold)",
+        "Home": "Парковка (Home)",
+        "Alarm": "Тревога (Alarm)",
+        "Door": "Открыта дверца (Door)",
+        "Jog": "Переезд (Jog)"
+    }
+    dev_state = state_map.get(raw_st.split(":")[0], raw_st)
+    with lock:
+        state["device_state"] = dev_state
+        for p in parts[1:]:
+            if p.startswith("WCO:"):
+                coords = [float(v) for v in p[4:].split(",")[:2]]
+                state["wco"] = coords
+            elif p.startswith("MPos:"):
+                coords = [float(v) for v in p[5:].split(",")[:2]]
+                state["mpos"] = f"{coords[0]:.2f}, {coords[1]:.2f}"
+                wx = coords[0] - state["wco"][0]
+                wy = coords[1] - state["wco"][1]
+                state["wpos"] = f"{wx:.2f}, {wy:.2f}"
+            elif p.startswith("WPos:"):
+                coords = [float(v) for v in p[5:].split(",")[:2]]
+                state["wpos"] = f"{coords[0]:.2f}, {coords[1]:.2f}"
+
+
+def open_serial_no_reset(port, baud=115200):
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = int(baud)
+    ser.timeout = 2
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+    time.sleep(0.1)
+    ser.reset_input_buffer()
+    return ser
+
+
+def send_single_command(port, baud, cmd):
+    with lock:
+        if state["running"] or state["busy"]:
+            return False, "Станок сейчас занят"
+        state["busy"] = True
+    try:
+        add_log(f">>> Команда: {cmd}")
+        ser = open_serial_no_reset(port, baud)
+        ser.write((cmd + "\n").encode())
+        responses = []
+        deadline = time.time() + (30 if cmd == "$H" else 5)
+        while time.time() < deadline:
+            if ser.in_waiting:
+                line = ser.readline().decode(errors="ignore").strip()
+                if line:
+                    responses.append(line)
+                    add_log(f"<<< {line}")
+                    if line.startswith(("error", "ALARM")):
+                        add_grbl_error(line, f"Команда {cmd}")
+                        with lock:
+                            state["device_state"] = line.split(":")[0]
+                        break
+                    if line == "ok":
+                        with lock:
+                            state["connected"] = True
+                            state["port_error"] = ""
+                        break
+            time.sleep(0.05)
+        ser.write(b"?")
+        time.sleep(0.1)
+        while ser.in_waiting:
+            parse_status_line(ser.readline().decode(errors="ignore"))
+        ser.close()
+        return True, " | ".join(responses) if responses else "OK"
+    except Exception as e:
+        with lock:
+            state["connected"] = False
+            state["device_state"] = "Ошибка порта"
+            state["port_error"] = str(e)
+        add_log(f"ОШИБКА ПОРТА: {e}")
+        return False, str(e)
+    finally:
+        with lock:
+            state["busy"] = False
+
+
+def stream_gcode_worker(port, baud, lines):
+    now = time.time()
+    with lock:
+        state["running"] = True
+        state["stop_requested"] = False
+        state["progress"] = 0.0
+        state["current_line"] = 0
+        state["total_lines"] = len(lines)
+        state["start_time"] = now
+        state["elapsed_sec"] = 0
+        state["eta_sec"] = None
+        state["device_state"] = "В работе (Run)"
+
+    ser = None
+    try:
+        add_log(f"Подключение к {port} ({baud} baud)...")
+        ser = open_serial_no_reset(port, baud)
+        with lock:
+            state["ser"] = ser
+            state["connected"] = True
+            state["port_error"] = ""
+            state["start_time"] = time.time()
+
+        add_log(f"Потоковый запуск. Всего строк: {len(lines)}")
+        RX_BUFFER_SIZE = 120
+        sent_idx = 0
+        ack_idx = 0
+        line_lengths = []
+        total = len(lines)
+
+        while ack_idx < total:
+            with lock:
+                if state["stop_requested"]:
+                    break
+
+            while sent_idx < total and (sum(line_lengths) + len(lines[sent_idx]) + 1) <= RX_BUFFER_SIZE:
+                cmd = lines[sent_idx] + "\n"
+                ser.write(cmd.encode())
+                line_lengths.append(len(cmd))
+                sent_idx += 1
+
+            if ser.in_waiting or sum(line_lengths) > 0:
+                resp = ser.readline().decode(errors="ignore").strip()
+                if not resp:
+                    continue
+                if resp == "ok":
+                    if line_lengths:
+                        line_lengths.pop(0)
+                    ack_idx += 1
+                    curr = time.time()
+                    with lock:
+                        state["current_line"] = ack_idx
+                        state["progress"] = round((ack_idx / total) * 100, 1)
+                        elapsed = curr - state["start_time"]
+                        state["elapsed_sec"] = elapsed
+                        if ack_idx >= 20 and elapsed > 0:
+                            rate = ack_idx / elapsed
+                            rem = total - ack_idx
+                            state["eta_sec"] = rem / rate if rate > 0 else None
+                    if ack_idx % 500 == 0 or ack_idx == total:
+                        eta_str = format_duration(state["eta_sec"])
+                        p = state["progress"]
+                        add_log(f"Прогресс: {ack_idx}/{total} ({p}%) | Осталось: {eta_str}")
+                elif resp.startswith(("error", "ALARM")):
+                    err_line = lines[ack_idx] if ack_idx < total else ""
+                    add_grbl_error(resp, f"Строка {ack_idx + 1}: {err_line}")
+                    with lock:
+                        state["stop_requested"] = True
+                        state["device_state"] = resp.split(":")[0]
+                    break
+                else:
+                    add_log(f"GRBL: {resp}")
+
+        if not state["stop_requested"]:
+            with lock:
+                state["eta_sec"] = 0
+                state["device_state"] = "Готов (Idle)"
+            add_log("Задание успешно завершено!")
+
+    except Exception as e:
+        with lock:
+            if not state["stop_requested"]:
+                state["connected"] = False
+                state["device_state"] = "Обрыв связи"
+                state["port_error"] = str(e)
+                add_grbl_error(f"Сбой связи: {e}")
+    finally:
+        if ser and ser.is_open:
+            try:
+                ser.write(b"M5\n")
+                ser.close()
+            except Exception:
+                pass
+        with lock:
+            state["running"] = False
+            state["ser"] = None
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/ports")
+def api_ports():
+    ports = [p.device for p in serial.tools.list_ports.comports()]
+    return jsonify({"ports": ports})
+
+
+@app.route("/api/check_port", methods=["POST"])
+def api_check_port():
+    with lock:
+        if state["running"] or state["busy"]:
+            return jsonify({"ok": True})
+    data = request.get_json(silent=True) or {}
+    port = data.get("port")
+    baud = data.get("baud", 115200)
+    if not port:
+        with lock:
+            state["connected"] = False
+            state["device_state"] = "Порт не выбран"
+            state["port_error"] = ""
+        return jsonify({"ok": False})
+    try:
+        s = open_serial_no_reset(port, baud)
+        s.write(b"?")
+        time.sleep(0.15)
+        while s.in_waiting:
+            parse_status_line(s.readline().decode(errors="ignore"))
+        s.close()
+        with lock:
+            state["connected"] = True
+            state["port_error"] = ""
+        return jsonify({"ok": True})
+    except Exception as e:
+        with lock:
+            state["connected"] = False
+            state["device_state"] = "Нет связи"
+            state["port_error"] = str(e)
+        return jsonify({"ok": False})
+
+
+@app.route("/api/clear_errors", methods=["POST"])
+def api_clear_errors():
+    with lock:
+        state["grbl_errors"].clear()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/status")
+def api_status():
+    with lock:
+        if state["running"] and state["start_time"]:
+            elapsed = time.time() - state["start_time"]
+        else:
+            elapsed = state["elapsed_sec"]
+        return jsonify({
+            "running": state["running"],
+            "connected": state["connected"],
+            "device_state": state["device_state"],
+            "wpos": state["wpos"],
+            "mpos": state["mpos"],
+            "port_error": state["port_error"],
+            "progress": state["progress"],
+            "current_line": state["current_line"],
+            "total_lines": state["total_lines"],
+            "elapsed": format_duration(elapsed),
+            "eta": format_duration(state["eta_sec"]),
+            "logs": state["logs"],
+            "grbl_errors": state["grbl_errors"]
+        })
+
+
+@app.route("/api/command", methods=["POST"])
+def api_command():
+    data = request.get_json(silent=True) or {}
+    port = data.get("port")
+    baud = data.get("baud", 115200)
+    cmd = data.get("cmd")
+    if not port:
+        return jsonify({"ok": False, "msg": "Выберите COM-порт"}), 400
+    ok, msg = send_single_command(port, baud, cmd)
+    return jsonify({"ok": ok, "msg": msg})
+
+
+@app.route("/api/start", methods=["POST"])
+def api_start():
+    with lock:
+        if state["running"]:
+            return jsonify({"ok": False, "msg": "Задание уже выполняется"}), 400
+    port = request.form.get("port")
+    baud = request.form.get("baud", 115200)
+    file = request.files.get("file")
+    if not port:
+        return jsonify({"ok": False, "msg": "Выберите COM-порт"}), 400
+    if not file:
+        return jsonify({"ok": False, "msg": "Файл не загружен"}), 400
+    raw = file.read().decode(errors="ignore").splitlines()
+    clean = [l.split(";")[0].strip() for l in raw if l.split(";")[0].strip()]
+    if not clean:
+        return jsonify({"ok": False, "msg": "Нет команд G-code"}), 400
+    t = threading.Thread(target=stream_gcode_worker, args=(port, baud, clean), daemon=True)
+    t.start()
+    return jsonify({"ok": True, "msg": f"Запущено строк: {len(clean)}"})
+
+
+@app.route("/api/estop", methods=["POST"])
+def api_estop():
+    data = request.get_json(silent=True) or {}
+    port = data.get("port")
+    baud = data.get("baud", 115200)
+    with lock:
+        state["stop_requested"] = True
+        state["running"] = False
+        state["progress"] = 0.0
+        state["current_line"] = 0
+        state["total_lines"] = 0
+        state["start_time"] = None
+        state["elapsed_sec"] = 0
+        state["eta_sec"] = None
+        state["device_state"] = "Остановлено"
+        active_ser = state["ser"]
+        state["ser"] = None
+    if active_ser:
+        try:
+            if active_ser.is_open:
+                active_ser.write(b"!")
+                active_ser.write(b"M5\n")
+                time.sleep(0.4)
+                active_ser.write(b"\x18")
+                time.sleep(0.1)
+                active_ser.write(b"$X\n")
+                active_ser.close()
+            add_log("Задание плавно остановлено и отменено.")
+            return jsonify({"ok": True})
+        except Exception:
+            return jsonify({"ok": True})
+    if port:
+        try:
+            s = open_serial_no_reset(port, baud)
+            s.write(b"!")
+            s.write(b"M5\n")
+            time.sleep(0.4)
+            s.write(b"\x18")
+            time.sleep(0.1)
+            s.write(b"$X\n")
+            s.close()
+            add_log(f"Сброс на {port}")
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "msg": str(e)}), 500
+    return jsonify({"ok": True})
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=False)
