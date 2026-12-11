@@ -28,7 +28,7 @@
 ### 1. Установка зависимостей и клонирование репозитория
 ```bash
 sudo apt update && sudo apt install -y git python3-flask python3-serial
-git clone https://github.com ~/grbl-sender
+git clone https://github.com/alzuzman/grbl-laser-web-sender.git ~/grbl-sender
 cd ~/grbl-sender
 ```
 
