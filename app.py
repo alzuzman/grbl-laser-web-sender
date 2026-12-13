@@ -5,12 +5,15 @@ import threading
 import serial
 import serial.tools.list_ports
 from flask import Flask, request, jsonify, render_template, Response
+from werkzeug.utils import secure_filename
 try:
     import cv2
 except ImportError:
     cv2 = None
 
 app = Flask(__name__)
+LIBRARY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
+os.makedirs(LIBRARY_DIR, exist_ok=True)
 
 GRBL_CODES = {
     "ALARM:1": "Сработал концевик (Hard limit)",
@@ -394,7 +397,16 @@ def api_start():
         return jsonify({"ok": False, "msg": "Выберите COM-порт"}), 400
     if not file:
         return jsonify({"ok": False, "msg": "Файл не загружен"}), 400
-    raw = file.read().decode(errors="ignore").splitlines()
+    raw_bytes = file.read()
+    fname = secure_filename(file.filename or "")
+    if fname and fname != "frame_outline.gcode":
+        try:
+            with open(os.path.join(LIBRARY_DIR, fname), "wb") as lf:
+                lf.write(raw_bytes)
+        except Exception as e:
+            add_log(f"Не удалось сохранить в библиотеку: {e}")
+
+    raw = raw_bytes.decode(errors="ignore").splitlines()
     clean = [l.split(";")[0].strip() for l in raw if l.split(";")[0].strip()]
     if not clean:
         return jsonify({"ok": False, "msg": "Нет команд G-code"}), 400
@@ -479,6 +491,34 @@ def api_estop():
             return jsonify({"ok": False, "msg": str(e)}), 500
     return jsonify({"ok": True})
 
+
+@app.route("/api/library", methods=["GET"])
+def api_library_list():
+    files = []
+    for name in os.listdir(LIBRARY_DIR):
+        full = os.path.join(LIBRARY_DIR, name)
+        if os.path.isfile(full):
+            st = os.stat(full)
+            files.append({
+                "name": name,
+                "size_kb": round(st.st_size / 1024, 1),
+                "mtime": st.st_mtime
+            })
+    files.sort(key=lambda x: x["mtime"], reverse=True)
+    return jsonify({"ok": True, "files": files})
+
+@app.route("/api/library/<path:filename>", methods=["GET", "DELETE"])
+def api_library_item(filename):
+    safe_name = secure_filename(filename)
+    full = os.path.join(LIBRARY_DIR, safe_name)
+    if not os.path.isfile(full):
+        return jsonify({"ok": False, "msg": "Файл не найден"}), 404
+    if request.method == "DELETE":
+        os.remove(full)
+        return jsonify({"ok": True})
+    with open(full, "r", encoding="utf-8", errors="ignore") as f:
+        content = f.read()
+    return jsonify({"ok": True, "name": safe_name, "content": content})
 
 @app.route("/api/cameras")
 def api_cameras():

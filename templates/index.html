@@ -249,6 +249,16 @@
     </div>
     <input type="file" id="fileInput" accept=".gcode,.nc,.gc,.txt,.png,.jpg,.jpeg,.bmp" style="display:none" onchange="handleFile(this.files[0])">
 
+    <div class="row" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); gap: 8px;">
+      <span style="font-size: 13px; color: var(--muted);">📂 Библиотека на сервере:</span>
+      <select id="librarySelect" style="flex: 1; min-width: 180px; padding: 7px 10px; font-size: 13px;">
+        <option value="">Загрузка списка...</option>
+      </select>
+      <button type="button" class="btn-sm" onclick="loadLibrary()" title="Обновить список">↻</button>
+      <button type="button" class="btn-sm btn-home" onclick="pickFromLibrary()">Выбрать</button>
+      <button type="button" class="btn-sm" onclick="deleteFromLibrary()" title="Удалить файл с сервера">🗑</button>
+    </div>
+
     <div id="imgPanel" class="img-panel">
       <div class="img-preview-wrap">
         <canvas id="previewCanvas"></canvas>
@@ -487,6 +497,47 @@ function rotateCam() {
   document.getElementById('camStream').classList.toggle('rotated');
 }
 
+async function loadLibrary() {
+  try {
+    const res = await fetch('/api/library');
+    const data = await res.json();
+    const sel = document.getElementById('librarySelect');
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (!data.files || data.files.length === 0) {
+      sel.innerHTML = '<option value="">Библиотека пуста (файлы сохраняются при запуске)</option>';
+    } else {
+      data.files.forEach(f => {
+        const opt = document.createElement('option');
+        opt.value = f.name;
+        opt.textContent = `${f.name} (${f.size_kb} КБ)`;
+        if (f.name === prev) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+  } catch (e) {}
+}
+
+async function pickFromLibrary() {
+  const name = document.getElementById('librarySelect').value;
+  if (!name) return;
+  const res = await fetch(`/api/library/${encodeURIComponent(name)}`);
+  const data = await res.json();
+  if (!data.ok) { alert(data.msg || 'Ошибка загрузки'); return; }
+
+  const blob = new Blob([data.content], { type: 'text/plain' });
+  const file = new File([blob], data.name, { type: 'text/plain' });
+  handleFile(file);
+}
+
+async function deleteFromLibrary() {
+  const name = document.getElementById('librarySelect').value;
+  if (!name || !confirm(`Удалить файл "${name}" с сервера?`)) return;
+  await fetch(`/api/library/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  await loadLibrary();
+}
+
 async function loadPorts() {
   const res = await fetch('/api/ports');
   const data = await res.json();
@@ -693,7 +744,7 @@ async function runFrameOutline() {
 
   const res = await fetch('/api/start', { method: 'POST', body: form });
   const data = await res.json();
-  if (!data.ok) alert(data.msg);
+  if (!data.ok) alert(data.msg); else loadLibrary();
 }
 
 function updateDims() {
@@ -1233,6 +1284,7 @@ async function pollStatus() {
 updateSoundBtn();
 loadOrigin();
 loadPorts();
+loadLibrary();
 loadCameras();
 setInterval(pollStatus, 500);
 setInterval(checkPort, 5000);
