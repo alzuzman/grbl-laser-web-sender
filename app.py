@@ -24,6 +24,9 @@ GRBL_CODES = {
 
 state = {
     "running": False,
+    "paused": False,
+    "paused_at": None,
+    "paused_total": 0.0,
     "busy": False,
     "stop_requested": False,
     "connected": False,
@@ -177,6 +180,9 @@ def stream_gcode_worker(port, baud, lines):
     now = time.time()
     with lock:
         state["running"] = True
+        state["paused"] = False
+        state["paused_at"] = None
+        state["paused_total"] = 0.0
         state["stop_requested"] = False
         state["progress"] = 0.0
         state["current_line"] = 0
@@ -226,7 +232,7 @@ def stream_gcode_worker(port, baud, lines):
                     with lock:
                         state["current_line"] = ack_idx
                         state["progress"] = round((ack_idx / total) * 100, 1)
-                        elapsed = curr - state["start_time"]
+                        elapsed = curr - state["start_time"] - state["paused_total"]
                         state["elapsed_sec"] = elapsed
                         if ack_idx >= 20 and elapsed > 0:
                             rate = ack_idx / elapsed
@@ -268,6 +274,8 @@ def stream_gcode_worker(port, baud, lines):
                 pass
         with lock:
             state["running"] = False
+            state["paused"] = False
+            state["paused_at"] = None
             state["ser"] = None
 
 
@@ -326,11 +334,13 @@ def api_clear_errors():
 def api_status():
     with lock:
         if state["running"] and state["start_time"]:
-            elapsed = time.time() - state["start_time"]
+            extra_pause = (time.time() - state["paused_at"]) if (state["paused"] and state["paused_at"]) else 0.0
+            elapsed = max(0.0, time.time() - state["start_time"] - state["paused_total"] - extra_pause)
         else:
             elapsed = state["elapsed_sec"]
         return jsonify({
             "running": state["running"],
+            "paused": state["paused"],
             "connected": state["connected"],
             "device_state": state["device_state"],
             "wpos": state["wpos"],
@@ -378,6 +388,35 @@ def api_start():
     t.start()
     return jsonify({"ok": True, "msg": f"Запущено строк: {len(clean)}"})
 
+
+@app.route("/api/pause", methods=["POST"])
+def api_pause():
+    with lock:
+        if not state["running"] or not state["ser"] or not state["ser"].is_open:
+            return jsonify({"ok": False, "msg": "Нет активного задания"}), 400
+
+        if not state["paused"]:
+            try:
+                state["ser"].write(b"!")
+                state["paused"] = True
+                state["paused_at"] = time.time()
+                state["device_state"] = "Пауза (Hold)"
+                add_log("⏸ Пауза (Feed Hold '!'). Лазер погашен.")
+                return jsonify({"ok": True, "paused": True})
+            except Exception as e:
+                return jsonify({"ok": False, "msg": str(e)}), 500
+        else:
+            try:
+                state["ser"].write(b"~")
+                if state["paused_at"]:
+                    state["paused_total"] += (time.time() - state["paused_at"])
+                state["paused"] = False
+                state["paused_at"] = None
+                state["device_state"] = "В работе (Run)"
+                add_log("▶ Возобновление работы (Cycle Start '~').")
+                return jsonify({"ok": True, "paused": False})
+            except Exception as e:
+                return jsonify({"ok": False, "msg": str(e)}), 500
 
 @app.route("/api/estop", methods=["POST"])
 def api_estop():

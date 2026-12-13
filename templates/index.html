@@ -141,6 +141,10 @@
   .coord-val { color: var(--text); font-weight: 600; }
   .btn-focus { background: #7c3aed; border-color: #7c3aed; color: #fff; font-weight: 600; }
   .btn-focus.active { background: #dc2626; border-color: #dc2626; box-shadow: 0 0 12px rgba(239, 68, 68, 0.5); }
+
+  .btn-pause { background: #d97706; border-color: #d97706; color: #fff; font-weight: 600; }
+  .btn-pause.paused { background: #059669; border-color: #059669; animation: pulsePause 1.5s infinite; }
+  @keyframes pulsePause { 0%, 100% { opacity: 1; } 50% { opacity: 0.75; } }
 </style>
 </head>
 <body>
@@ -169,6 +173,7 @@
       <button onclick="loadPorts()" title="Обновить список портов">↻</button>
       <button class="btn-home" id="btnHome" onclick="sendCmd('$H')">⌂ Home ($H)</button>
       <button id="btnUnlock" onclick="sendCmd('$X')">🔓 Unlock</button>
+      <button class="btn-pause" id="btnPause" onclick="togglePause()" disabled>⏸ Пауза</button>
       <button class="btn-estop" onclick="emergencyStop()">🛑 СТОП</button>
     </div>
     <div class="row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);">
@@ -973,6 +978,12 @@ async function startJob() {
   if (!data.ok) alert(data.msg);
 }
 
+async function togglePause() {
+  const res = await fetch('/api/pause', { method: 'POST' });
+  const data = await res.json();
+  if (!data.ok && data.msg) alert(data.msg);
+}
+
 async function emergencyStop() {
   if (lastKnownLine > 5) {
     const baseOffset = parseInt(document.getElementById('startLineInput').value) || 1;
@@ -1010,7 +1021,10 @@ async function pollStatus() {
     const portErrText = document.getElementById('portErrText');
 
     badge.className = 'status-badge';
-    if (st.running) {
+    if (st.running && st.paused) {
+      badge.classList.add('status-error');
+      statusText.textContent = 'На паузе (Hold)';
+    } else if (st.running) {
       badge.classList.add('status-run');
       statusText.textContent = 'В работе (Run)';
     } else if (!st.connected || st.device_state.toLowerCase().includes('alarm') || st.device_state.toLowerCase().includes('error')) {
@@ -1041,6 +1055,17 @@ async function pollStatus() {
     if (document.getElementById('btnFrameGcode')) document.getElementById('btnFrameGcode').disabled = st.running || !selectedFile;
     document.getElementById('btnHome').disabled = st.running;
     document.getElementById('btnUnlock').disabled = st.running;
+    const pauseBtn = document.getElementById('btnPause');
+    if (pauseBtn) {
+      pauseBtn.disabled = !st.running;
+      if (st.paused) {
+        pauseBtn.classList.add('paused');
+        pauseBtn.textContent = '▶ Продолжить';
+      } else {
+        pauseBtn.classList.remove('paused');
+        pauseBtn.textContent = '⏸ Пауза';
+      }
+    }
     const wl = document.getElementById('wolfLeft');
     const wr = document.getElementById('wolfRight');
     if (wl && wr) {
