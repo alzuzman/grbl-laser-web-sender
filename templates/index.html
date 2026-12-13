@@ -353,6 +353,21 @@
       <div>Прошло: <span class="time-val" id="elapsedText">00:00:00</span></div>
       <div>Осталось: <span class="time-val" id="etaText">--:--:--</span></div>
     </div>
+
+    <div class="row" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); justify-content: space-between; gap: 12px;">
+      <div class="row" style="gap: 6px;">
+        <span style="font-size: 13px; color: var(--muted);">⚡ Скорость:</span>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('feed_minus')" disabled>-10%</button>
+        <button type="button" class="btn-sm ov-btn" id="btnFeedOvVal" onclick="sendOverride('feed_reset')" title="Сбросить скорость в 100%" disabled>100%</button>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('feed_plus')" disabled>+10%</button>
+      </div>
+      <div class="row" style="gap: 6px;">
+        <span style="font-size: 13px; color: var(--muted);">🔥 Мощность:</span>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('laser_minus')" disabled>-10%</button>
+        <button type="button" class="btn-sm ov-btn" id="btnLaserOvVal" onclick="sendOverride('laser_reset')" title="Сбросить мощность в 100%" disabled>100%</button>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('laser_plus')" disabled>+10%</button>
+      </div>
+    </div>
     <div class="log-box" id="logBox"></div>
     <div class="row" style="margin-top: 10px; gap: 8px;">
       <input type="text" id="consoleInput" placeholder="Команда GRBL (например: $$, $32=1, G0 X10 Y10)..." style="flex: 1;" onkeydown="handleConsoleKey(event)">
@@ -1162,6 +1177,14 @@ async function startJob() {
   if (!data.ok) alert(data.msg);
 }
 
+async function sendOverride(action) {
+  await fetch('/api/override', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ action })
+  });
+}
+
 async function togglePause() {
   const res = await fetch('/api/pause', { method: 'POST' });
   const data = await res.json();
@@ -1225,6 +1248,13 @@ async function pollStatus() {
       `${st.progress}% (${st.current_line} / ${st.total_lines} строк)`;
     document.getElementById('elapsedText').textContent = st.elapsed;
     document.getElementById('etaText').textContent = st.eta;
+    if (st.feed_ov !== undefined && document.getElementById('btnFeedOvVal')) {
+      document.getElementById('btnFeedOvVal').textContent = st.feed_ov + '%';
+    }
+    if (st.spindle_ov !== undefined && document.getElementById('btnLaserOvVal')) {
+      document.getElementById('btnLaserOvVal').textContent = st.spindle_ov + '%';
+    }
+    document.querySelectorAll('.ov-btn').forEach(b => b.disabled = !st.running);
     if (st.wpos && document.getElementById('wposText')) document.getElementById('wposText').textContent = st.wpos;
     if (st.mpos && document.getElementById('mposText')) document.getElementById('mposText').textContent = st.mpos;
     ['jogUp','jogDown','jogLeft','jogRight','jogCenter','btnFocusLaser','btnZeroHere'].forEach(id => {

@@ -43,6 +43,8 @@ state = {
     "wpos": "0.00, 0.00",
     "mpos": "0.00, 0.00",
     "wco": [0.0, 0.0],
+    "feed_ov": 100,
+    "spindle_ov": 100,
     "port_error": "",
     "progress": 0.0,
     "current_line": 0,
@@ -124,6 +126,11 @@ def parse_status_line(reply):
             elif p.startswith("WPos:"):
                 coords = [float(v) for v in p[5:].split(",")[:2]]
                 state["wpos"] = f"{coords[0]:.2f}, {coords[1]:.2f}"
+            elif p.startswith("Ov:"):
+                ovs = [int(v) for v in p[3:].split(",")[:3]]
+                if len(ovs) >= 3:
+                    state["feed_ov"] = ovs[0]
+                    state["spindle_ov"] = ovs[2]
 
 
 def open_serial_no_reset(port, baud=115200):
@@ -226,10 +233,15 @@ def stream_gcode_worker(port, baud, lines):
         line_lengths = []
         total = len(lines)
 
+        last_rt_poll = time.time()
         while ack_idx < total:
             with lock:
                 if state["stop_requested"]:
                     break
+
+            if time.time() - last_rt_poll > 0.7:
+                ser.write(b"?")
+                last_rt_poll = time.time()
 
             while sent_idx < total and (sum(line_lengths) + len(lines[sent_idx]) + 1) <= RX_BUFFER_SIZE:
                 cmd = lines[sent_idx] + "\n"
@@ -266,6 +278,8 @@ def stream_gcode_worker(port, baud, lines):
                         state["stop_requested"] = True
                         state["device_state"] = resp.split(":")[0]
                     break
+                elif resp.startswith("<"):
+                    parse_status_line(resp)
                 else:
                     add_log(f"GRBL: {resp}")
 
@@ -362,6 +376,8 @@ def api_status():
             "device_state": state["device_state"],
             "wpos": state["wpos"],
             "mpos": state["mpos"],
+            "feed_ov": state["feed_ov"],
+            "spindle_ov": state["spindle_ov"],
             "port_error": state["port_error"],
             "progress": state["progress"],
             "current_line": state["current_line"],
@@ -443,6 +459,32 @@ def api_pause():
                 return jsonify({"ok": True, "paused": False})
             except Exception as e:
                 return jsonify({"ok": False, "msg": str(e)}), 500
+
+@app.route("/api/override", methods=["POST"])
+def api_override():
+    data = request.get_json(silent=True) or {}
+    action = data.get("action")
+    ov_bytes = {
+        "feed_reset": b"\x90",
+        "feed_plus": b"\x91",
+        "feed_minus": b"\x92",
+        "laser_reset": b"\x98",
+        "laser_plus": b"\x99",
+        "laser_minus": b"\x9a"
+    }
+    raw_b = ov_bytes.get(action)
+    if not raw_b:
+        return jsonify({"ok": False, "msg": "Неизвестная команда"}), 400
+
+    with lock:
+        if not state["running"] or not state["ser"] or not state["ser"].is_open:
+            return jsonify({"ok": False, "msg": "Регулировка доступна только во время гравировки"}), 400
+        try:
+            state["ser"].write(raw_b)
+            state["ser"].write(b"?")
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "msg": str(e)}), 500
 
 @app.route("/api/estop", methods=["POST"])
 def api_estop():
