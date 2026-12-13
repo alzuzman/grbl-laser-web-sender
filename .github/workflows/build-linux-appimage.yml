@@ -65,7 +65,7 @@ jobs:
 
           python3 -c 'import cv2, numpy as np; img = np.zeros((64,64,3), dtype=np.uint8); img[:] = (43,33,28); cv2.circle(img, (32,32), 18, (129,185,16), -1); cv2.imwrite("AppDir/grbl-laser-sender.png", img)'
 
-          wget -q "https://github.com{{ matrix.arch }}.AppImage" -O appimagetool
+          wget -q "https://github.comAppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage" -O appimagetool
           chmod +x appimagetool
           ARCH=${{ matrix.arch }} ./appimagetool --appimage-extract-and-run AppDir "GRBL-Laser-Sender-${{ matrix.arch }}.AppImage"
 
