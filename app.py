@@ -11,8 +11,16 @@ try:
 except ImportError:
     cv2 = None
 
-app = Flask(__name__)
-LIBRARY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
+import sys
+if getattr(sys, "frozen", False):
+    BASE_DIR = sys._MEIPASS
+    DATA_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+    DATA_DIR = BASE_DIR
+
+app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"), static_folder=os.path.join(BASE_DIR, "static"))
+LIBRARY_DIR = os.path.join(DATA_DIR, "library")
 os.makedirs(LIBRARY_DIR, exist_ok=True)
 
 GRBL_CODES = {
@@ -567,29 +575,40 @@ def api_cameras():
     if cv2 is None:
         return jsonify({"ok": False, "cameras": []})
     cams = []
-    skip = ("mvx", "ccic", "ain", "aout", "svivi", "v4l2", "isp", "codec")
-    for path in sorted(glob.glob("/dev/video*")):
-        dev = path.split("/")[-1]
-        nf = f"/sys/class/video4linux/{dev}/name"
-        idxf = f"/sys/class/video4linux/{dev}/index"
-        try:
-            with open(nf, "r", errors="ignore") as f:
-                name = f.read().strip()
-            if name.lower().startswith(skip):
+    if os.name == "nt":
+        for idx in range(5):
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+            if cap.isOpened():
+                cams.append({"device": str(idx), "label": f"Camera #{idx}"})
+                cap.release()
+    else:
+        skip = ("mvx", "ccic", "ain", "aout", "svivi", "v4l2", "isp", "codec")
+        for path in sorted(glob.glob("/dev/video*")):
+            dev = path.split("/")[-1]
+            nf = f"/sys/class/video4linux/{dev}/name"
+            idxf = f"/sys/class/video4linux/{dev}/index"
+            try:
+                with open(nf, "r", errors="ignore") as f:
+                    name = f.read().strip()
+                if name.lower().startswith(skip):
+                    continue
+                if os.path.exists(idxf):
+                    with open(idxf, "r") as f:
+                        if f.read().strip() != "0":
+                            continue
+                cams.append({"device": path, "label": f"{path} — {name}"})
+            except Exception:
                 continue
-            if os.path.exists(idxf):
-                with open(idxf, "r") as f:
-                    if f.read().strip() != "0":
-                        continue
-            cams.append({"device": path, "label": f"{path} — {name}"})
-        except Exception:
-            continue
     return jsonify({"ok": True, "cameras": cams})
 
 def generate_mjpeg(device_path):
     if cv2 is None:
         return
-    cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
+    if os.name == "nt":
+        dev = int(device_path) if str(device_path).isdigit() else 0
+        cap = cv2.VideoCapture(dev, cv2.CAP_DSHOW)
+    else:
+        cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
