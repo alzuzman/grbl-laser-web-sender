@@ -1,0 +1,82 @@
+name: Build Linux AppImage
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: ubuntu-24.04-riscv
+            arch: riscv64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system packages (Python, WebKit, OpenCV)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3 python3-pip python3-venv \
+            python3-flask python3-serial python3-opencv \
+            python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
+            libfuse2 file wget build-essential
+
+      - name: Install pywebview and PyInstaller
+        run: |
+          python3 -m venv --system-site-packages venv
+          ./venv/bin/pip install --upgrade pip
+          ./venv/bin/pip install pywebview pyinstaller
+
+      - name: Build binary directory with PyInstaller
+        run: |
+          ./venv/bin/pyinstaller --noconsole --onedir --name "grbl-laser-sender" \
+            --add-data "templates:templates" \
+            --add-data "static:static" \
+            --hidden-import "webview" \
+            --hidden-import "cv2" \
+            --hidden-import "serial.tools.list_ports" \
+            desktop.py
+
+      - name: Package into AppImage
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp -r dist/grbl-laser-sender/* AppDir/usr/bin/
+
+          printf '#!/bin/bash\nHERE="$(dirname "$(readlink -f "${0}")")"\nexport PATH="${HERE}/usr/bin:${PATH}"\nexec "${HERE}/usr/bin/grbl-laser-sender" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+
+          printf '[Desktop Entry]\nName=GRBL Laser Sender\nExec=grbl-laser-sender\nIcon=grbl-laser-sender\nType=Application\nCategories=Utility;Engineering;\n' > AppDir/grbl-laser-sender.desktop
+
+          python3 -c 'import cv2, numpy as np; img = np.zeros((64,64,3), dtype=np.uint8); img[:] = (43,33,28); cv2.circle(img, (32,32), 18, (129,185,16), -1); cv2.imwrite("AppDir/grbl-laser-sender.png", img)'
+
+          wget -q "https://github.com{{ matrix.arch }}.AppImage" -O appimagetool
+          chmod +x appimagetool
+          ARCH=${{ matrix.arch }} ./appimagetool --appimage-extract-and-run AppDir "GRBL-Laser-Sender-${{ matrix.arch }}.AppImage"
+
+      - name: Upload AppImage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GRBL-Laser-Sender-Linux-${{ matrix.arch }}
+          path: GRBL-Laser-Sender-${{ matrix.arch }}.AppImage
+
+      - name: Attach AppImage to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: GRBL-Laser-Sender-${{ matrix.arch }}.AppImage
