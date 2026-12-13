@@ -56,6 +56,8 @@ jobs:
         run: |
           mkdir -p AppDir/usr/bin
           cp -r dist/grbl-laser-sender/* AppDir/usr/bin/
+          find AppDir/usr/bin/_internal -maxdepth 1 -name "lib*.so*" ! -name "libpython*" -delete
+          find AppDir -type f \( -name "libsharpyuv*" -o -name "libwebp*" \) -delete
 
           printf '#!/bin/bash\nHERE="$(dirname "$(readlink -f "${0}")")"\nexport PATH="${HERE}/usr/bin:${PATH}"\nexec "${HERE}/usr/bin/grbl-laser-sender" "$@"\n' > AppDir/AppRun
           chmod +x AppDir/AppRun
