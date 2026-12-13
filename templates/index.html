@@ -133,6 +133,14 @@
   @media (max-width: 900px) {
     .wolf-side { display: none; }
   }
+
+  .jog-wrap { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .jog-grid { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; }
+  .jog-btn { padding: 9px 0; font-weight: 700; text-align: center; font-size: 15px; }
+  .coord-box { font-family: ui-monospace, monospace; font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .coord-val { color: var(--text); font-weight: 600; }
+  .btn-focus { background: #7c3aed; border-color: #7c3aed; color: #fff; font-weight: 600; }
+  .btn-focus.active { background: #dc2626; border-color: #dc2626; box-shadow: 0 0 12px rgba(239, 68, 68, 0.5); }
 </style>
 </head>
 <body>
@@ -169,6 +177,43 @@
       <button id="btnGoZero" onclick="goOrigin()">🎯 В ноль</button>
     </div>
     <div id="portErrText" class="port-err-text"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between; align-items: center;">
+      <div class="jog-wrap">
+        <div class="jog-grid">
+          <div></div>
+          <button type="button" class="jog-btn" id="jogUp" onclick="jogMove(0, 1)" title="Вверх (Y+)">▲</button>
+          <div></div>
+          <button type="button" class="jog-btn" id="jogLeft" onclick="jogMove(-1, 0)" title="Влево (X-)">◀</button>
+          <button type="button" class="jog-btn" id="jogCenter" onclick="sendCmd('G0 X0 Y0')" title="В рабочий ноль (X0 Y0)">⌖</button>
+          <button type="button" class="jog-btn" id="jogRight" onclick="jogMove(1, 0)" title="Вправо (X+)">▶</button>
+          <div></div>
+          <button type="button" class="jog-btn" id="jogDown" onclick="jogMove(0, -1)" title="Вниз (Y-)">▼</button>
+          <div></div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <div class="field">
+            <label>Шаг переезда (мм):</label>
+            <select id="jogStep" style="min-width: 115px;">
+              <option value="0.1">0.1 мм</option>
+              <option value="1">1 мм</option>
+              <option value="10" selected>10 мм</option>
+              <option value="50">50 мм</option>
+            </select>
+          </div>
+          <div class="coord-box">
+            Рабочий (WPos): <span class="coord-val" id="wposText">0.00, 0.00</span><br>
+            Машинный (MPos): <span class="coord-val" id="mposText">0.00, 0.00</span>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button type="button" class="btn-focus" id="btnFocusLaser" onclick="toggleFocusBeam()" title="Включить слабый луч (1%) на 4 секунды для наведения и фокусировки">🔦 Тест луча (1%)</button>
+        <button type="button" class="btn-zero" id="btnZeroHere" onclick="setZeroHere()" title="Установить текущую позицию каретки как X0 Y0">📍 Ноль здесь</button>
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -787,6 +832,51 @@ async function goOrigin() {
   await sendCmd('G0 X0 Y0');
 }
 
+let focusTimer = null;
+let focusOn = false;
+
+function jogMove(dx, dy) {
+  const step = parseFloat(document.getElementById('jogStep').value) || 10;
+  const x = +(dx * step).toFixed(3);
+  const y = +(dy * step).toFixed(3);
+  sendCmd(`$J=G91 G21 X${x} Y${y} F3000`);
+}
+
+async function setZeroHere() {
+  await sendCmd('G10 L20 P1 X0 Y0');
+}
+
+async function toggleFocusBeam() {
+  const btn = document.getElementById('btnFocusLaser');
+  if (focusOn) {
+    if (focusTimer) clearTimeout(focusTimer);
+    focusOn = false;
+    btn.classList.remove('active');
+    btn.textContent = '🔦 Тест луча (1%)';
+    await sendCmd('M5');
+    return;
+  }
+
+  const sMax = parseInt(document.getElementById('imgPower').value) || 1000;
+  const lowS = Math.max(5, Math.round(sMax * 0.01)); // 1% мощности
+  focusOn = true;
+  btn.classList.add('active');
+  btn.textContent = '🛑 Выкл. луч';
+
+  // Включаем M3 (постоянный слабый луч в простое, даже без движения)
+  await sendCmd(`M3 S${lowS}`);
+
+  // Автовыключение через 4 секунды для безопасности
+  focusTimer = setTimeout(async () => {
+    if (focusOn) {
+      focusOn = false;
+      btn.classList.remove('active');
+      btn.textContent = '🔦 Тест луча (1%)';
+      await sendCmd('M5');
+    }
+  }, 4000);
+}
+
 async function sendCmd(cmd) {
   const port = document.getElementById('portSelect').value;
   const baud = document.getElementById('baudSelect').value;
@@ -857,6 +947,12 @@ async function pollStatus() {
       `${st.progress}% (${st.current_line} / ${st.total_lines} строк)`;
     document.getElementById('elapsedText').textContent = st.elapsed;
     document.getElementById('etaText').textContent = st.eta;
+    if (st.wpos && document.getElementById('wposText')) document.getElementById('wposText').textContent = st.wpos;
+    if (st.mpos && document.getElementById('mposText')) document.getElementById('mposText').textContent = st.mpos;
+    ['jogUp','jogDown','jogLeft','jogRight','jogCenter','btnFocusLaser','btnZeroHere'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = st.running;
+    });
     if (document.getElementById('gcodePreviewBox').style.display === 'block' && selectedFile) {
       renderGcodePreview(st.current_line);
     }
