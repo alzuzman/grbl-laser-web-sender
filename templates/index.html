@@ -145,6 +145,16 @@
   .btn-pause { background: #d97706; border-color: #d97706; color: #fff; font-weight: 600; }
   .btn-pause.paused { background: #059669; border-color: #059669; animation: pulsePause 1.5s infinite; }
   @keyframes pulsePause { 0%, 100% { opacity: 1; } 50% { opacity: 0.75; } }
+
+  .cam-wrap {
+    display: none; margin-top: 12px; background: #07090d;
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden; text-align: center;
+  }
+  #camStream {
+    width: 100%; max-height: 440px; object-fit: contain; display: block;
+    transition: transform 0.2s;
+  }
+  #camStream.rotated { transform: rotate(180deg); }
 </style>
 </head>
 <body>
@@ -328,6 +338,23 @@
     </div>
     <div class="log-box" id="logBox"></div>
   </div>
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h2>📹 Веб-камера контроля</h2>
+      <div class="row" style="gap: 8px;">
+        <select id="camSelect" style="min-width: 140px; padding: 5px 10px; font-size: 13px;">
+          <option value="">Поиск камер...</option>
+        </select>
+        <button type="button" class="btn-sm" onclick="loadCameras()" title="Обновить список камер">↻</button>
+        <button type="button" class="btn-sm" id="btnRotateCam" onclick="rotateCam()" title="Повернуть изображение на 180°">🔄 180°</button>
+        <button type="button" class="btn-sm btn-primary" id="btnToggleCam" onclick="toggleCamera()">▶ Включить</button>
+      </div>
+    </div>
+    <div id="camWrap" class="cam-wrap">
+      <img id="camStream" alt="Видеопоток с камеры">
+    </div>
+  </div>
 </div>
 <script>
 let selectedFile = null;
@@ -394,6 +421,57 @@ function playAlarmSound() {
   // Тревожный двойной сигнал при ошибке
   playTone(220, 0.25, 'sawtooth', 0.00);
   playTone(185, 0.35, 'sawtooth', 0.28);
+}
+
+let camActive = false;
+
+async function loadCameras() {
+  try {
+    const res = await fetch('/api/cameras');
+    const data = await res.json();
+    const sel = document.getElementById('camSelect');
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (!data.cameras || data.cameras.length === 0) {
+      sel.innerHTML = '<option value="">Камеры не найдены</option>';
+    } else {
+      data.cameras.forEach(c => {
+        const dev = typeof c === 'string' ? c : c.device;
+        const lbl = typeof c === 'string' ? c : c.label;
+        const opt = document.createElement('option');
+        opt.value = dev; opt.textContent = lbl;
+        if (dev === prev) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+  } catch (e) {}
+}
+
+function toggleCamera() {
+  const wrap = document.getElementById('camWrap');
+  const img = document.getElementById('camStream');
+  const btn = document.getElementById('btnToggleCam');
+  const dev = document.getElementById('camSelect').value;
+
+  if (camActive) {
+    camActive = false;
+    img.src = '';
+    wrap.style.display = 'none';
+    btn.textContent = '▶ Включить';
+    btn.classList.add('btn-primary');
+  } else {
+    if (!dev) { alert('Камера не выбрана'); return; }
+    camActive = true;
+    wrap.style.display = 'block';
+    img.src = `/video_feed?dev=${encodeURIComponent(dev)}&t=${Date.now()}`;
+    btn.textContent = '⏹ Выключить';
+    btn.classList.remove('btn-primary');
+  }
+}
+
+function rotateCam() {
+  document.getElementById('camStream').classList.toggle('rotated');
 }
 
 async function loadPorts() {
@@ -1096,6 +1174,7 @@ async function pollStatus() {
 updateSoundBtn();
 loadOrigin();
 loadPorts();
+loadCameras();
 setInterval(pollStatus, 500);
 setInterval(checkPort, 5000);
 </script>
