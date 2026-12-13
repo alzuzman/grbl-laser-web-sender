@@ -150,9 +150,13 @@
   <div class="card">
     <div class="header-row">
       <h1>Управление GRBL / Лазерным гравером</h1>
-      <div id="statusBadge" class="status-badge">
+      <div class="row" style="gap: 8px;">
+        <button type="button" class="btn-sm" id="btnSoundToggle" onclick="toggleSound()" title="Включить/выключить звуковое оповещение">🔊 Звук: ВКЛ</button>
+        <button type="button" class="btn-sm" onclick="playDoneSound()" title="Проверить звук завершения">🔔</button>
+        <div id="statusBadge" class="status-badge">
         <span class="status-dot"></span>
         <span id="statusText">Проверка...</span>
+      </div>
       </div>
     </div>
     <div class="row">
@@ -324,6 +328,68 @@
 let selectedFile = null;
 let loadedImage = null;
 let loadedImageName = 'image';
+
+let soundEnabled = (localStorage.getItem('grbl_sound') !== '0');
+let wasRunning = false;
+let audioCtx = null;
+
+function initAudio() {
+  if (!audioCtx) {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (AudioContext) audioCtx = new AudioContext();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+}
+
+function toggleSound() {
+  initAudio();
+  soundEnabled = !soundEnabled;
+  localStorage.setItem('grbl_sound', soundEnabled ? '1' : '0');
+  updateSoundBtn();
+  if (soundEnabled) playTone(523.25, 0.12, 'sine');
+}
+
+function updateSoundBtn() {
+  const btn = document.getElementById('btnSoundToggle');
+  if (btn) btn.textContent = soundEnabled ? '🔊 Звук: ВКЛ' : '🔇 Звук: ВЫКЛ';
+}
+
+function playTone(freq, duration, type = 'triangle', delay = 0) {
+  if (!soundEnabled) return;
+  initAudio();
+  if (!audioCtx) return;
+
+  const now = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.25, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function playDoneSound() {
+  // Приятный мажорный аккорд завершения (C5 - E5 - G5 - C6)
+  playTone(523.25, 0.18, 'triangle', 0.00);
+  playTone(659.25, 0.18, 'triangle', 0.14);
+  playTone(783.99, 0.18, 'triangle', 0.28);
+  playTone(1046.50, 0.45, 'triangle', 0.42);
+}
+
+function playAlarmSound() {
+  // Тревожный двойной сигнал при ошибке
+  playTone(220, 0.25, 'sawtooth', 0.00);
+  playTone(185, 0.35, 'sawtooth', 0.28);
+}
 
 async function loadPorts() {
   const res = await fetch('/api/ports');
@@ -892,6 +958,7 @@ async function sendCmd(cmd) {
 }
 
 async function startJob() {
+  initAudio();
   const port = document.getElementById('portSelect').value;
   const baud = document.getElementById('baudSelect').value;
   if (!port || !selectedFile) return;
@@ -928,6 +995,15 @@ async function pollStatus() {
   try {
     const res = await fetch('/api/status');
     const st = await res.json();
+
+    if (wasRunning && !st.running) {
+      if (st.progress >= 99.9) {
+        playDoneSound();
+      } else if (st.device_state.toLowerCase().includes('alarm') || st.device_state.toLowerCase().includes('ошиб') || st.device_state.toLowerCase().includes('обрыв')) {
+        playAlarmSound();
+      }
+    }
+    wasRunning = !!st.running;
 
     const badge = document.getElementById('statusBadge');
     const statusText = document.getElementById('statusText');
@@ -992,6 +1068,7 @@ async function pollStatus() {
   } catch (e) {}
 }
 
+updateSoundBtn();
 loadOrigin();
 loadPorts();
 setInterval(pollStatus, 500);
