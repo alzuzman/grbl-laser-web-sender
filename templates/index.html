@@ -239,6 +239,8 @@
     <div class="row" style="margin-top: 14px; justify-content: flex-end;">
       <button id="btnFrameGcode" onclick="runFrameOutline()" disabled title="Пройти по габаритному контуру с 1% мощности лазера">🔲 Обводка контура</button>
       <button id="btnPreviewGcode" onclick="toggleGcodePreview()" disabled>👁 Предпросмотр G-code</button>
+      <label style="font-size: 13px; color: var(--muted);">Со строки №:</label>
+      <input type="number" id="startLineInput" value="1" min="1" step="1" style="width: 95px;" title="С какой рабочей строки G-code начать выполнение">
       <button class="btn-primary" id="btnStart" onclick="startJob()" disabled>▶ Запустить гравировку</button>
     </div>
 
@@ -343,6 +345,7 @@ function handleFile(file) {
     loadedImage = null;
     document.getElementById('imgPanel').style.display = 'none';
     selectedFile = file;
+    document.getElementById('startLineInput').value = 1;
     document.getElementById('fileName').textContent = `G-code: ${file.name} (${(file.size/1024).toFixed(1)} КБ)`;
     document.getElementById('btnStart').disabled = false;
     document.getElementById('btnPreviewGcode').disabled = false;
@@ -802,12 +805,19 @@ async function startJob() {
   form.append('port', port);
   form.append('baud', baud);
   form.append('file', selectedFile);
+  const startLine = parseInt(document.getElementById('startLineInput').value) || 1;
+  form.append('start_line', startLine);
   const res = await fetch('/api/start', { method: 'POST', body: form });
   const data = await res.json();
   if (!data.ok) alert(data.msg);
 }
 
 async function emergencyStop() {
+  if (lastKnownLine > 5) {
+    const baseOffset = parseInt(document.getElementById('startLineInput').value) || 1;
+    const resumeAt = Math.max(1, baseOffset + lastKnownLine - 5);
+    document.getElementById('startLineInput').value = resumeAt;
+  }
   const port = document.getElementById('portSelect').value;
   const baud = document.getElementById('baudSelect').value;
   await fetch('/api/estop', {
