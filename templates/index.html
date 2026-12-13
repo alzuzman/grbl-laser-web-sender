@@ -224,13 +224,15 @@
           </select>
         </div>
         <div class="row" style="grid-column: span 2; margin-top: 4px;">
-          <button class="btn-home" onclick="convertImageToGcode()" style="flex: 1;">⚙ Сгенерировать G-code</button>
-          <button id="btnDownloadGcode" onclick="downloadGcode()" disabled>⬇ Скачать .gcode</button>
+          <button type="button" id="btnInvertImg" onclick="invertLoadedImage()">🌓 Инверсия цвета</button>
+          <button type="button" class="btn-home" onclick="convertImageToGcode()" style="flex: 1;">⚙ Сгенерировать G-code</button>
+          <button type="button" id="btnDownloadGcode" onclick="downloadGcode()" disabled>⬇ Скачать .gcode</button>
         </div>
       </div>
     </div>
 
     <div class="row" style="margin-top: 14px; justify-content: flex-end;">
+      <button id="btnFrameGcode" onclick="runFrameOutline()" disabled title="Пройти по габаритному контуру с 1% мощности лазера">🔲 Обводка контура</button>
       <button id="btnPreviewGcode" onclick="toggleGcodePreview()" disabled>👁 Предпросмотр G-code</button>
       <button class="btn-primary" id="btnStart" onclick="startJob()" disabled>▶ Запустить гравировку</button>
     </div>
@@ -307,6 +309,7 @@ function handleFile(file) {
     selectedFile = null;
     document.getElementById('btnStart').disabled = true;
     document.getElementById('btnPreviewGcode').disabled = true;
+    document.getElementById('btnFrameGcode').disabled = true;
     document.getElementById('btnDownloadGcode').disabled = true;
     document.getElementById('gcodePreviewBox').style.display = 'none';
     loadedImageName = file.name.replace(/\.[^.]+$/, '');
@@ -338,6 +341,7 @@ function handleFile(file) {
     document.getElementById('fileName').textContent = `G-code: ${file.name} (${(file.size/1024).toFixed(1)} КБ)`;
     document.getElementById('btnStart').disabled = false;
     document.getElementById('btnPreviewGcode').disabled = false;
+  document.getElementById('btnFrameGcode').disabled = false;
     if (document.getElementById('gcodePreviewBox').style.display === 'block') renderGcodePreview();
   }
 }
@@ -354,6 +358,105 @@ function applyDpiSize() {
   const cols = Math.round(wMm / step);
   const rows = Math.round(hMm / step);
   document.getElementById('imgDims').textContent = `Сетка: ${cols} × ${rows} пикс.`;
+}
+
+function invertLoadedImage() {
+  if (!loadedImage) return;
+  const off = document.createElement('canvas');
+  off.width = loadedImage.width;
+  off.height = loadedImage.height;
+  const ctx = off.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, off.width, off.height);
+  ctx.drawImage(loadedImage, 0, 0);
+
+  const imgData = ctx.getImageData(0, 0, off.width, off.height);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = 255 - d[i];
+    d[i + 1] = 255 - d[i + 1];
+    d[i + 2] = 255 - d[i + 2];
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  const invertedImg = new Image();
+  invertedImg.onload = () => {
+    loadedImage = invertedImg;
+    const prevCanvas = document.getElementById('previewCanvas');
+    prevCanvas.width = invertedImg.width;
+    prevCanvas.height = invertedImg.height;
+    prevCanvas.getContext('2d').drawImage(invertedImg, 0, 0);
+    if (selectedFile) convertImageToGcode();
+  };
+  invertedImg.src = off.toDataURL();
+}
+
+async function runFrameOutline() {
+  if (!selectedFile) return;
+  const port = document.getElementById('portSelect').value;
+  const baud = document.getElementById('baudSelect').value;
+  if (!port) { alert('Выберите COM-порт'); return; }
+
+  await applyOrigin();
+  const text = await selectedFile.text();
+  const lines = text.split(/\r?\n/);
+
+  let x = 0, y = 0, mode = 0, laserOn = false, power = 0;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+  for (let raw of lines) {
+    const line = raw.split(';')[0].trim().toUpperCase();
+    if (!line) continue;
+    if (/\bG0\b|\bG00\b/.test(line)) mode = 0;
+    if (/\bG1\b|\bG01\b/.test(line)) mode = 1;
+    if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserOn = true;
+    if (/\bM5\b|\bM05\b/.test(line)) { laserOn = false; power = 0; }
+    const sMatch = line.match(/S([0-9.]+)/);
+    if (sMatch) power = parseFloat(sMatch[1]);
+    const xMatch = line.match(/X([-0-9.]+)/);
+    const yMatch = line.match(/Y([-0-9.]+)/);
+    const nx = xMatch ? parseFloat(xMatch[1]) : x;
+    const ny = yMatch ? parseFloat(yMatch[1]) : y;
+
+    if (nx !== x || ny !== y) {
+      if (mode === 1 && laserOn && power > 0) {
+        minX = Math.min(minX, x, nx);
+        maxX = Math.max(maxX, x, nx);
+        minY = Math.min(minY, y, ny);
+        maxY = Math.max(maxY, y, ny);
+      }
+      x = nx; y = ny;
+    }
+  }
+
+  if (!isFinite(minX)) { alert('В файле не найдены координаты прожига'); return; }
+
+  const sMax = parseInt(document.getElementById('imgPower').value) || 1000;
+  const framePower = Math.max(5, Math.round(sMax * 0.015)); // ~1.5% мощности для подсветки контура
+  const frameGcode = [
+    '; Frame Outline Check',
+    'G21',
+    'G90',
+    'G54',
+    `G0 X${minX.toFixed(2)} Y${minY.toFixed(2)}`,
+    `M4 S${framePower}`,
+    `G1 X${maxX.toFixed(2)} Y${minY.toFixed(2)} F2500`,
+    `G1 X${maxX.toFixed(2)} Y${maxY.toFixed(2)} F2500`,
+    `G1 X${minX.toFixed(2)} Y${maxY.toFixed(2)} F2500`,
+    `G1 X${minX.toFixed(2)} Y${minY.toFixed(2)} F2500`,
+    'M5',
+    'G0 X0 Y0'
+  ].join('\n');
+
+  const frameBlob = new Blob([frameGcode], { type: 'text/plain' });
+  const form = new FormData();
+  form.append('port', port);
+  form.append('baud', baud);
+  form.append('file', new File([frameBlob], 'frame_outline.gcode'));
+
+  const res = await fetch('/api/start', { method: 'POST', body: form });
+  const data = await res.json();
+  if (!data.ok) alert(data.msg);
 }
 
 function updateDims() {
@@ -460,6 +563,7 @@ function convertImageToGcode() {
     `G-code готов: ${selectedFile.name} (${gcode.length} строк, ${(selectedFile.size / 1024).toFixed(1)} КБ)`;
   document.getElementById('btnStart').disabled = false;
   document.getElementById('btnPreviewGcode').disabled = false;
+  document.getElementById('btnFrameGcode').disabled = false;
   document.getElementById('btnDownloadGcode').disabled = false;
   if (document.getElementById('gcodePreviewBox').style.display === 'block') renderGcodePreview();
 }
@@ -474,50 +578,65 @@ function toggleGcodePreview() {
   }
 }
 
-async function renderGcodePreview() {
+let cachedPreviewKey = null;
+let cachedPreviewData = null;
+let lastKnownLine = 0;
+
+async function renderGcodePreview(currentLine = lastKnownLine) {
   if (!selectedFile) return;
-  const text = await selectedFile.text();
-  const lines = text.split(/\r?\n/);
+  lastKnownLine = currentLine || 0;
 
-  let x = 0, y = 0, mode = 0, laserOn = false, power = 0;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const segs = [];
+  const fileKey = `${selectedFile.name}_${selectedFile.size}_${selectedFile.lastModified}`;
+  if (cachedPreviewKey !== fileKey || !cachedPreviewData) {
+    const text = await selectedFile.text();
+    const lines = text.split(/\r?\n/);
 
-  for (let raw of lines) {
-    const line = raw.split(';')[0].trim().toUpperCase();
-    if (!line) continue;
+    let x = 0, y = 0, mode = 0, laserOn = false, power = 0;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let cleanIdx = 0;
+    const segs = [];
 
-    if (/\bG0\b|\bG00\b/.test(line)) mode = 0;
-    if (/\bG1\b|\bG01\b/.test(line)) mode = 1;
-    if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserOn = true;
-    if (/\bM5\b|\bM05\b/.test(line)) { laserOn = false; power = 0; }
+    for (let raw of lines) {
+      const line = raw.split(';')[0].trim().toUpperCase();
+      if (!line) continue;
+      cleanIdx++;
 
-    const sMatch = line.match(/S([0-9.]+)/);
-    if (sMatch) power = parseFloat(sMatch[1]);
+      if (/\bG0\b|\bG00\b/.test(line)) mode = 0;
+      if (/\bG1\b|\bG01\b/.test(line)) mode = 1;
+      if (/\bM3\b|\bM03\b|\bM4\b|\bM04\b/.test(line)) laserOn = true;
+      if (/\bM5\b|\bM05\b/.test(line)) { laserOn = false; power = 0; }
 
-    const xMatch = line.match(/X([-0-9.]+)/);
-    const yMatch = line.match(/Y([-0-9.]+)/);
-    const nx = xMatch ? parseFloat(xMatch[1]) : x;
-    const ny = yMatch ? parseFloat(yMatch[1]) : y;
+      const sMatch = line.match(/S([0-9.]+)/);
+      if (sMatch) power = parseFloat(sMatch[1]);
 
-    if (nx !== x || ny !== y) {
-      const burn = (mode === 1 && laserOn && power > 0);
-      segs.push({ x1: x, y1: y, x2: nx, y2: ny, burn });
-      if (burn) {
-        if (x < minX) minX = x;
-        if (nx < minX) minX = nx;
-        if (x > maxX) maxX = x;
-        if (nx > maxX) maxX = nx;
-        if (y < minY) minY = y;
-        if (ny < minY) minY = ny;
-        if (y > maxY) maxY = y;
-        if (ny > maxY) maxY = ny;
+      const xMatch = line.match(/X([-0-9.]+)/);
+      const yMatch = line.match(/Y([-0-9.]+)/);
+      const nx = xMatch ? parseFloat(xMatch[1]) : x;
+      const ny = yMatch ? parseFloat(yMatch[1]) : y;
+
+      if (nx !== x || ny !== y) {
+        const burn = (mode === 1 && laserOn && power > 0);
+        segs.push({ x1: x, y1: y, x2: nx, y2: ny, burn, lineIdx: cleanIdx });
+        if (burn) {
+          if (x < minX) minX = x;
+          if (nx < minX) minX = nx;
+          if (x > maxX) maxX = x;
+          if (nx > maxX) maxX = nx;
+          if (y < minY) minY = y;
+          if (ny < minY) minY = ny;
+          if (y > maxY) maxY = y;
+          if (ny > maxY) maxY = ny;
+        }
+        x = nx; y = ny;
       }
-      x = nx; y = ny;
     }
+
+    if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 10; maxY = 10; }
+    cachedPreviewKey = fileKey;
+    cachedPreviewData = { segs, minX, minY, maxX, maxY };
   }
 
-  if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 10; maxY = 10; }
+  const { segs, minX, minY, maxX, maxY } = cachedPreviewData;
   const w = +(maxX - minX).toFixed(2);
   const h = +(maxY - minY).toFixed(2);
   document.getElementById('gcodeBoundsText').textContent =
@@ -547,18 +666,38 @@ async function renderGcodePreview() {
   }
 
   const showTravels = document.getElementById('showTravels').checked;
+  let headX = null, headY = null;
+
   for (const s of segs) {
+    const done = lastKnownLine > 0 && s.lineIdx <= lastKnownLine;
+    if (done) {
+      headX = s.x2;
+      headY = s.y2;
+    }
     if (!s.burn && !showTravels) continue;
+
     ctx.beginPath();
     ctx.moveTo(toCx(s.x1), toCy(s.y1));
     ctx.lineTo(toCx(s.x2), toCy(s.y2));
     if (s.burn) {
-      ctx.strokeStyle = '#10b981';
+      ctx.strokeStyle = done ? '#f59e0b' : '#10b981';
       ctx.lineWidth = Math.max(1, 0.05 * scale);
     } else {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.strokeStyle = done ? 'rgba(245, 158, 11, 0.22)' : 'rgba(148, 163, 184, 0.22)';
       ctx.lineWidth = 0.8;
     }
+    ctx.stroke();
+  }
+
+  // Маркер текущей позиции лазера во время работы
+  if (headX !== null && headY !== null) {
+    const cx = toCx(headX);
+    const cy = toCy(headY);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy); ctx.lineTo(cx + 7, cy);
+    ctx.moveTo(cx, cy - 7); ctx.lineTo(cx, cy + 7);
     ctx.stroke();
   }
 }
@@ -668,8 +807,12 @@ async function pollStatus() {
       `${st.progress}% (${st.current_line} / ${st.total_lines} строк)`;
     document.getElementById('elapsedText').textContent = st.elapsed;
     document.getElementById('etaText').textContent = st.eta;
+    if (document.getElementById('gcodePreviewBox').style.display === 'block' && selectedFile) {
+      renderGcodePreview(st.current_line);
+    }
 
     document.getElementById('btnStart').disabled = st.running || !selectedFile;
+    if (document.getElementById('btnFrameGcode')) document.getElementById('btnFrameGcode').disabled = st.running || !selectedFile;
     document.getElementById('btnHome').disabled = st.running;
     document.getElementById('btnUnlock').disabled = st.running;
     const wl = document.getElementById('wolfLeft');
