@@ -142,19 +142,23 @@ def send_single_command(port, baud, cmd):
             return False, "Станок сейчас занят"
         state["busy"] = True
     try:
-        add_log(f">>> Команда: {cmd}")
+        cmd_clean = cmd.strip()
+        add_log(f">>> {cmd_clean}")
         ser = open_serial_no_reset(port, baud)
-        ser.write((cmd + "\n").encode())
+        ser.write((cmd_clean + "\n").encode())
         responses = []
-        deadline = time.time() + (30 if cmd == "$H" else 5)
+        deadline = time.time() + (30 if cmd_clean == "$H" else 4)
+        last_rx = time.time()
+
         while time.time() < deadline:
             if ser.in_waiting:
                 line = ser.readline().decode(errors="ignore").strip()
                 if line:
+                    last_rx = time.time()
                     responses.append(line)
                     add_log(f"<<< {line}")
                     if line.startswith(("error", "ALARM")):
-                        add_grbl_error(line, f"Команда {cmd}")
+                        add_grbl_error(line, f"Команда {cmd_clean}")
                         with lock:
                             state["device_state"] = line.split(":")[0]
                         break
@@ -163,7 +167,12 @@ def send_single_command(port, baud, cmd):
                             state["connected"] = True
                             state["port_error"] = ""
                         break
-            time.sleep(0.05)
+            else:
+                # Если ответ уже пошел и пауза превысила 0.35 сек — завершаем чтение
+                if responses and (time.time() - last_rx) > 0.35:
+                    break
+                time.sleep(0.03)
+
         ser.write(b"?")
         time.sleep(0.1)
         while ser.in_waiting:
@@ -180,7 +189,6 @@ def send_single_command(port, baud, cmd):
     finally:
         with lock:
             state["busy"] = False
-
 
 def stream_gcode_worker(port, baud, lines):
     now = time.time()

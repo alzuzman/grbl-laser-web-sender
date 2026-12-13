@@ -155,6 +155,13 @@
     transition: transform 0.2s;
   }
   #camStream.rotated { transform: rotate(180deg); }
+
+  input[type="text"] {
+    padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+    background: #0f1218; color: var(--text); font-size: 13.5px;
+    font-family: ui-monospace, monospace;
+  }
+  input[type="text"]:focus { outline: none; border-color: var(--primary); }
 </style>
 </head>
 <body>
@@ -337,6 +344,12 @@
       <div>Осталось: <span class="time-val" id="etaText">--:--:--</span></div>
     </div>
     <div class="log-box" id="logBox"></div>
+    <div class="row" style="margin-top: 10px; gap: 8px;">
+      <input type="text" id="consoleInput" placeholder="Команда GRBL (например: $$, $32=1, G0 X10 Y10)..." style="flex: 1;" onkeydown="handleConsoleKey(event)">
+      <button type="button" id="btnSendConsole" class="btn-primary" onclick="sendConsoleCmd()">Отправить</button>
+      <button type="button" class="btn-sm" id="btnCmdSettings" onclick="sendCmd('$$')" title="Показать настройки прошивки GRBL">$$</button>
+      <button type="button" class="btn-sm" id="btnCmdOffsets" onclick="sendCmd('$#')" title="Показать смещения координат (G54 и др.)">$#</button>
+    </div>
   </div>
 
   <div class="card">
@@ -1030,6 +1043,48 @@ async function toggleFocusBeam() {
   }, 4000);
 }
 
+let cmdHistory = JSON.parse(localStorage.getItem('grbl_cmd_history') || '[]');
+let cmdHistIdx = cmdHistory.length;
+
+function handleConsoleKey(e) {
+  const inp = document.getElementById('consoleInput');
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    sendConsoleCmd();
+  } else if (e.key === 'ArrowUp') {
+    if (cmdHistory.length > 0 && cmdHistIdx > 0) {
+      e.preventDefault();
+      cmdHistIdx--;
+      inp.value = cmdHistory[cmdHistIdx];
+    }
+  } else if (e.key === 'ArrowDown') {
+    if (cmdHistIdx < cmdHistory.length - 1) {
+      e.preventDefault();
+      cmdHistIdx++;
+      inp.value = cmdHistory[cmdHistIdx];
+    } else {
+      cmdHistIdx = cmdHistory.length;
+      inp.value = '';
+    }
+  }
+}
+
+async function sendConsoleCmd() {
+  const inp = document.getElementById('consoleInput');
+  const cmd = inp.value.trim();
+  if (!cmd) return;
+
+  if (cmdHistory[cmdHistory.length - 1] !== cmd) {
+    cmdHistory.push(cmd);
+    if (cmdHistory.length > 50) cmdHistory.shift();
+    localStorage.setItem('grbl_cmd_history', JSON.stringify(cmdHistory));
+  }
+  cmdHistIdx = cmdHistory.length;
+  inp.value = '';
+
+  await sendCmd(cmd);
+}
+
 async function sendCmd(cmd) {
   const port = document.getElementById('portSelect').value;
   const baud = document.getElementById('baudSelect').value;
@@ -1133,6 +1188,10 @@ async function pollStatus() {
     if (document.getElementById('btnFrameGcode')) document.getElementById('btnFrameGcode').disabled = st.running || !selectedFile;
     document.getElementById('btnHome').disabled = st.running;
     document.getElementById('btnUnlock').disabled = st.running;
+    ['consoleInput', 'btnSendConsole', 'btnCmdSettings', 'btnCmdOffsets'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = st.running;
+    });
     const pauseBtn = document.getElementById('btnPause');
     if (pauseBtn) {
       pauseBtn.disabled = !st.running;
