@@ -864,7 +864,11 @@ async function toggleFocusBeam() {
   btn.textContent = '🛑 Выкл. луч';
 
   // Включаем M3 (постоянный слабый луч в простое, даже без движения)
+  // При $32=1 GRBL зажигает луч только при движении G1 — делаем микрошаг 0.001 мм
   await sendCmd(`M3 S${lowS}`);
+  await sendCmd('G91');
+  await sendCmd('G1 X0.001 F100');
+  await sendCmd('G90');
 
   // Автовыключение через 4 секунды для безопасности
   focusTimer = setTimeout(async () => {
