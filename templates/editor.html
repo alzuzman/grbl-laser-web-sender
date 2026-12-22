@@ -64,6 +64,7 @@
       <button class="btn-tool" id="tool_circle" onclick="setTool('circle')">⭕ Окружность</button>
       <button class="btn-tool" id="tool_point" onclick="setTool('point')">📍 Точка</button>
       <button class="btn-tool" id="tool_text" onclick="setTool('text')">🔤 Текст</button>
+      <button type="button" onclick="generateSpoilboardGrid()" style="border-color:#f59e0b; color:#fcd34d;" title="Сгенерировать координатную сетку с подписями для выжигания на жертвенном столе">📐 Сетка стола</button>
     </div>
     <div class="row">
       <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
@@ -77,8 +78,8 @@
     <div class="canvas-box"><canvas id="vecCanvas" width="660" height="660"></canvas></div>
     <div class="card">
       <div class="row" style="gap:8px;">
-        <div class="field" style="flex:1;"><label>Поле X (мм):</label><input type="number" id="bedW" value="100" min="10" max="1000" onchange="draw()"></div>
-        <div class="field" style="flex:1;"><label>Поле Y (мм):</label><input type="number" id="bedH" value="100" min="10" max="1000" onchange="draw()"></div>
+        <div class="field" style="flex:1;"><label>Поле X (мм):</label><input type="number" id="bedW" value="100" min="10" max="1000" onchange="onBedSizeChange()"></div>
+        <div class="field" style="flex:1;"><label>Поле Y (мм):</label><input type="number" id="bedH" value="100" min="10" max="1000" onchange="onBedSizeChange()"></div>
       </div>
       <div class="field"><label>Шаг сетки (мм):</label>
         <select id="gridStep" onchange="draw()">
@@ -100,7 +101,7 @@
 <script>
 const canvas = document.getElementById('vecCanvas');
 const ctx = canvas.getContext('2d');
-let tool = 'line', shapes = [], isDrawing = false, startPt = null, curPt = null, selectedIdx = -1, dragOffset = null;
+let tool = 'line', shapes = [], isDrawing = false, startPt = null, curPt = null, selectedIdx = -1, dragOffset = null, isSpoilboardGrid = false, lastMinorStep = 10, lastMajorStep = 50;
 
 const FONT = {
   'A': [[[0,0],[2,6],[4,0]], [[0.7,2],[3.3,2]]],
@@ -270,9 +271,55 @@ canvas.addEventListener('mouseup', () => {
   }
   startPt = null; curPt = null; updateList(); draw();
 });
+function onBedSizeChange() {
+  if (isSpoilboardGrid) {
+    buildSpoilboardShapes(lastMinorStep, lastMajorStep);
+  }
+  draw();
+}
+
+function buildSpoilboardShapes(minorStep, majorStep) {
+  const bw = parseFloat(document.getElementById('bedW').value) || 300;
+  const bh = parseFloat(document.getElementById('bedH').value) || 300;
+  shapes = [];
+  selectedIdx = -1;
+  isSpoilboardGrid = true;
+
+  shapes.push({ type: 'rect', x1: 0, y1: 0, x2: bw, y2: bh });
+  for (let x = minorStep; x < bw; x += minorStep) {
+    shapes.push({ type: 'line', x1: x, y1: 0, x2: x, y2: bh });
+  }
+  for (let y = minorStep; y < bh; y += minorStep) {
+    shapes.push({ type: 'line', x1: 0, y1: y, x2: bw, y2: y });
+  }
+  const txtH = 3.5;
+  for (let x = 0; x <= bw; x += majorStep) {
+    const labelX = (x === bw) ? Math.max(0, x - 9) : x + 1.2;
+    shapes.push({ type: 'text', x: +labelX.toFixed(1), y: 1.5, text: String(x), h: txtH });
+  }
+  for (let y = majorStep; y <= bh; y += majorStep) {
+    const labelY = (y === bh) ? Math.max(0, y - 5) : y + 1.2;
+    shapes.push({ type: 'text', x: 1.2, y: +labelY.toFixed(1), text: String(y), h: txtH });
+  }
+  document.getElementById('outName').value = `spoilboard_grid_${bw}x${bh}.gcode`;
+  updateList();
+}
+
+function generateSpoilboardGrid() {
+  const minorStep = parseFloat(prompt('Шаг мелкой сетки (мм):', '10')) || 10;
+  const majorStep = parseFloat(prompt('Шаг крупной сетки с подписями (мм):', '50')) || 50;
+  if (shapes.length > 0 && !isSpoilboardGrid && !confirm('Текущие элементы на холсте будут заменены координатной сеткой. Продолжить?')) {
+    return;
+  }
+  lastMinorStep = minorStep;
+  lastMajorStep = majorStep;
+  buildSpoilboardShapes(minorStep, majorStep);
+  draw();
+}
+
 function undoShape() { shapes.pop(); updateList(); draw(); }
 function removeShape(idx) { shapes.splice(idx, 1); updateList(); draw(); }
-function clearAll() { if (confirm('Очистить весь холст?')) { shapes = []; updateList(); draw(); } }
+function clearAll() { if (confirm('Очистить весь холст?')) { shapes = []; isSpoilboardGrid = false; updateList(); draw(); } }
 
 function updateList() {
   document.getElementById('shapeCount').textContent = shapes.length;
