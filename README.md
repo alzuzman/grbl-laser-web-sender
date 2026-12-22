@@ -1,122 +1,50 @@
-# GRBL Laser Web Sender
+# GRBL Laser Web & Desktop Sender
 
-Легкий автономный веб-интерфейс на **Python (Flask + PySerial)** для управления лазерным гравером на базе прошивки **GRBL 1.1** с одноплатного компьютера (Orange Pi RV2, Raspberry Pi, любой ПК на Ubuntu/Debian).
+🌐 **Language:** **English** | [🇷🇺 Русская версия](README.ru.md)
 
-Позволяет отказаться от основного компьютера во время длительной гравировки, управлять станком из браузера по локальной сети и конвертировать растровые изображения (в том числе шаблоны печатных плат) в G-code прямо на лету.
-
----
-
-## Основные возможности
-
-- **Потоковая отправка G-code (Character-Counting Streaming):** буферизация 120 байт держит планировщик GRBL постоянно заполненным — каретка движется плавно и без рывков на стыках коротких отрезков.
-- **Встроенный конвертер PNG / JPG / BMP → G-code в браузере:**
-  - Режим **Ч/Б (порог 50%)** — оптимально для выжигания грунтовки/фоторезиста при изготовлении печатных плат.
-  - Режим **Полутона (M4)** — динамическая модуляция мощности лазера для гравировки изображений.
-  - **Оптимизация холостых ходов:** обрезка пустых полей по краям и быстрый проход пустых участков внутри строки с нулевой мощностью (`S0`) без остановки планировщика (`M4`/`M5`).
-  - Настройка ширины (мм) с авторасчетом высоты, скорости подачи (`F`), максимальной мощности (`S`) и шага строк (по умолчанию `0.05 мм` = 20 линий/мм).
-- **2D-предпросмотр G-code на Canvas:** визуализация траектории прожига и холостых переездов с расчетом точных габаритов (`X/Y` в мм) перед запуском.
-- **Управление координатами и нулевой точкой (`G54`):**
-  - Задание нулевой точки левого нижнего угла заготовки по координатам `X` и `Y` (в мм) с сохранением в браузере.
-  - Быстрый переезд в нулевую точку, парковка (`$H`) и разблокировка (`$X`).
-- **Плавная остановка и отмена задания:** двухэтапное торможение через `Feed Hold (!)` + `M5` и последующий сброс буфера без ударов по механике.
-- **Мониторинг и диагностика:** индикатор состояния контроллера в реальном времени, прогресс-бар, расчет оставшегося времени (ETA), живой лог и отдельное окно ошибок GRBL с расшифровкой кодов `ALARM` и `error`.
+Lightweight, self-hosted web and desktop G-code sender for **GRBL 1.1** laser engravers and CNC machines. Built with Python (Flask) and HTML5 Canvas — designed to run headlessly on single-board computers (Orange Pi, Raspberry Pi) as well as standalone desktop apps on **Windows** and **Linux**.
 
 ---
 
-## Быстрый старт (Ubuntu / Debian / Orange Pi)
+## Key Features
 
-### 1. Установка зависимостей и клонирование репозитория
+* **Character-Counting G-code Streaming (120-byte buffer)** — keeps the GRBL motion planner continuously filled for smooth, stutter-free engraving without pauses between segments.
+* **Built-in PNG / JPG / BMP / SVG to G-code Converter** — browser-based image rasterizer supporting 1-bit threshold mode (ideal for PCB etching/ablation) and grayscale dynamic power (`M4`), with high-resolution SVG upscaling (2400 px).
+* **Automatic DPI Dimension Scaling** — calculates exact physical dimensions in millimeters (`600`, `300`, `1200`, `96` DPI).
+* **PCB & Template Preparation Tools** — one-click color inversion, horizontal mirroring (`Mirror X` for bottom PCB layers), 4-sided border cropping (mixed black/white/transparent margins), and configurable lead-in/lead-out `Overscan` (mm).
+* **2D Trajectory & Live Progress Canvas Preview** — real-time orange highlighting of already engraved paths, red laser head crosshair, bounding box calculation, and optional rapid travel (`G0`) visualization.
+* **Configurable Frame Outline (`Frame`)** — traces the exact bounding rectangle of your job at adjustable low laser power (`0.1% – 50%`) to verify workpiece alignment.
+* **Manual Jog Controls & Laser Focus Test** — directional `X/Y` jogging (`0.1 / 1 / 10 / 50` mm steps), live `WPos` / `MPos` coordinates, "Zero Here" (`G10 L20 P1`), and a 1% laser focus test button with 4-second auto-shutoff.
+* **Flexible Work Origin (`G54`)** — set work zero via exact `X/Y` millimeter offsets (persisted in browser storage) or at current spindle/laser position.
+* **Live Pause & Soft Stop** — instant `Feed Hold (!)` and `Cycle Start (~)` with timer freeze, plus two-stage smooth deceleration on job cancellation.
+* **Resume from Line (`Start from line`)** — safely resume interrupted jobs from any G-code line with automatic coordinate/feed restoration and auto-fill after stop.
+* **Real-Time Feed & Laser Power Overrides** — adjust feed rate and laser power in `±10%` steps or reset to `100%` on the fly during engraving.
+* **Built-in 2D Vector Editor & Spoilboard Grid Generator** — draw and drag lines, rectangles, circles, punch points, and vector text with grid snapping, multi-pass cutting, and a one-click spoilboard coordinate grid generator with millimeter axis labels.
+* **USB Webcam MJPEG Live Stream** — real-time camera view with automatic filtering of virtual SoC/V4L2 devices and `180°` image rotation.
+* **Server-Side File Library** — automatically saves executed and generated `.gcode` files on the host for one-click reuse.
+* **Manual GRBL Console & Diagnostics** — send raw G-code and firmware commands (`$$`, `$#`, `$32=1`) with command history (`↑` / `↓`), multi-line response parsing, and human-readable `ALARM` / `error` decoding.
+* **Audio & Desktop Notifications** — synthesized Web Audio completion/alarm chimes and browser Desktop Notifications.
+* **Cross-Platform Desktop Builds** — automated GitHub Actions CI builds standalone binaries for **Windows (`.exe`)** and **Linux (`AppImage` for `x86_64` and `aarch64`)** via `pywebview`.
+
+---
+
+## Quick Start
+
+### 1. Prebuilt Desktop Apps (Windows & Linux)
+Download the latest release from the **[Releases](../../releases)** page:
+* **Windows:** run `GRBL-Laser-Sender.exe`
+* **Linux (`x86_64` / `aarch64`):** `chmod +x GRBL-Laser-Sender-*.AppImage && ./GRBL-Laser-Sender-*.AppImage`
+
+### 2. Running as a Web Server (Orange Pi / Raspberry Pi / Linux)
 ```bash
-sudo apt update && sudo apt install -y git python3-flask python3-serial
-git clone https://github.com/alzuzman/grbl-laser-web-sender.git ~/grbl-sender
-cd ~/grbl-sender
+git clone https://github.com
+cd grbl-laser-web-sender
+pip install -r requirements.txt
+python3 app.py
 ```
-
-### 2. Настройка прав на COM-порт и отключение ModemManager
-Чтобы веб-сервер имел доступ к `/dev/ttyUSB*` без `sudo`, а системные службы не прерывали связь во время длительной работы:
-```bash
-sudo usermod -aG dialout \$USER
-sudo systemctl disable --now ModemManager 2>/dev/null || true
-```
-*(После добавления в группу `dialout` перезайдите в систему или перезагрузите плату).*
-
-### 3. Ручной запуск
-```bash
-python3 ~/grbl-sender/app.py
-```
-Откройте в браузере любого устройства в локальной сети: **`http://<IP-адрес-устройства>:5000`**
+Open `http://<device-ip>:5000` in any browser on your local network.
 
 ---
 
-## Автозапуск как системной службы (`systemd`)
-
-Чтобы сервер стартовал автоматически при включении одноплатного компьютера:
-
-```bash
-sudo tee /etc/systemd/system/grbl-sender.service > /dev/null << EOF
-[Unit]
-Description=GRBL Laser Web Sender
-After=network.target
-
-[Service]
-Type=simple
-User=\$USER
-Group=dialout
-WorkingDirectory=\$HOME/grbl-sender
-ExecStart=/usr/bin/python3 \$HOME/grbl-sender/app.py
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now grbl-sender
-```
-
-### Управление службой
-- **Проверить статус:** `sudo systemctl status grbl-sender`
-- **Посмотреть логи:** `journalctl -u grbl-sender -f`
-- **Перезапустить:** `sudo systemctl restart grbl-sender`
-
----
-
-## Рекомендации для гравировки печатных плат (по грунтовке)
-
-1. Убедитесь, что в прошивке GRBL включен лазерный режим: **`$32=1`**.
-2. В конвертере изображений выберите режим **«Ч/Б порог (50%)»** и шаг строк **`0.05` мм** (20 линий/мм обеспечивает полное перекрытие пятна лазера без непрожженных полосок).
-3. Если на исходном PNG дорожки нарисованы черным на белом фоне, предварительно инвертируйте цвета изображения, чтобы лазер выжигал пробелы вокруг дорожек.
-4. Перед запуском проверьте траекторию и габариты через кнопку **«👁 Предпросмотр G-code»**.
-
----
-
-## Резюме возможностей
-
-* **Потоковая отправка G-code (Character-Counting Streaming)** — буферизация 120 байт держит планировщик GRBL постоянно заполненным, обеспечивая плавный ход каретки без рывков на стыках.
-* **Встроенный генератор G-code из PNG / JPG / BMP** — конвертация изображений прямо в браузере в режиме Ч/Б (порог 50% для печатных плат) или полутонов (`M4`).
-* **Авторасчет размеров по DPI** — точное вычисление ширины и высоты в миллиметрах из разрешения картинки (`600`, `300`, `1200`, `96` DPI).
-* **Инструменты для печатных плат** — инверсия цвета, горизонтальное отзеркаливание (`Mirror X`) для нижнего слоя и настраиваемый выбег по краям строки (`Overscan`).
-* **Оптимизация холостых ходов** — автоматическая обрезка пустых полей и быстрый проход пустых участков с нулевой мощностью (`S0`) без прерывания режима `M4`.
-* **2D-предпросмотр траектории на Canvas** — расчет габаритов (`X/Y` в мм), отображение холостых переездов (`G0`) и живая подсветка уже выгравированных участков с маркером текущего положения луча.
-* **Обводка контура (`Frame`)** — проход по габаритному прямоугольнику макета на минимальной мощности (~1.5%) для проверки попадания в заготовку.
-* **Ручное управление (`Jog X/Y`) и фокусировка** — крестовина перемещения с выбором шага (`0.1 / 1 / 10 / 50` мм), отображение координат `WPos` / `MPos` и кнопка включения прицельного луча (`1%`) с автоотключением.
-* **Гибкое задание нулевой точки (`G54`)** — установка рабочего нуля по точным координатам `X/Y` в миллиметрах (с сохранением в браузере) или фиксация текущей позиции каретки («Ноль здесь»).
-* **Пауза и плавная остановка** — живая пауза и возобновление (`Feed Hold !` / `Cycle Start ~`) с заморозкой таймера, а также двухэтапное мягкое торможение при отмене задания без ударов по механике.
-* **Продолжение со строки (`Start from line`)** — возобновление гравировки с произвольной строки с автоматическим восстановлением координат и автоподстановкой номера строки после остановки.
-* **Трансляция с USB-веб-камеры (`MJPEG`)** — просмотр видеопотока в реальном времени с фильтрацией виртуальных устройств чипсета и поворотом изображения на `180°`.
-* **Звуковые и системные уведомления** — синтезированные звуковые сигналы (`Web Audio API`) и всплывающие уведомления браузера (`Desktop Notifications`) при завершении работы или ошибке.
-* **Диагностика и визуализация** — индикатор состояния контроллера, прогресс-бар, расчет оставшегося времени (`ETA`), окно расшифровки кодов `ALARM` / `error` и анимация танцующих волков во время гравировки.
-* **Регулировка скорости и мощности на лету (`Real-time Overrides`)** — изменение скорости подачи и мощности лазера шагами по `±10%` и мгновенный сброс в `100%` прямо во время гравировки с отображением текущих значений из статуса контроллера.
-* **Библиотека готовых файлов на сервере** — автоматическое сохранение запущенных и сгенерированных `.gcode` файлов на одноплатном компьютере с возможностью повторного выбора в один клик или удаления.
-* **Консоль ручного ввода GRBL** — отправка произвольных G-code и системных команд (`$$`, `$#`, `$32=1` и др.) по клавише `Enter` с поддержкой истории команд (стрелки `↑` / `↓`) и чтением многострочных ответов контроллера.
-* **Поддержка SVG и автообрезка полей** — загрузка векторных `.svg` файлов в высоком разрешении (2400 px) и автоматическая обрезка однотонных или прозрачных полей по краям.
-* **Настраиваемая мощность обводки (`Frame`)** — задание точного процента мощности лазера (`0.1% – 50%`) для прицельного прохода по габаритному контуру макета.
-* **Двухзонный интерфейс с 5 вкладками** — закреплённая верхняя панель управления и прогресса с быстрым переключением инструментов и автопереходом на 2D-предпросмотр при старте гравировки.
-* **Встроенный 2D-векторный редактор** — рисование и перетаскивание линий, прямоугольников, окружностей, точек кернения и векторного текста с привязкой к сетке, многопроходной резкой и мгновенной передачей в сендер.
-* **Генератор разметки жертвенного стола** — автоматическое построение координатной сетки с подписями осей в миллиметрах под заданные габариты рабочего поля станка.
-* **Кроссплатформенные настольные сборки** — автоматическая сборка автономных приложений через GitHub Actions для **Windows (`.exe`)** и **Linux (`AppImage` для `x86_64` и `aarch64`)** на базе `pywebview`.
-
-## Лицензия
-
-Проект распространяется под лицензией **MIT** — подробности в файле [LICENSE](LICENSE).
+## License
+MIT License
