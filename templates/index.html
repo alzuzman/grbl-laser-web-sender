@@ -288,7 +288,10 @@
   <!-- ВКЛАДКА 1: ФАЙЛЫ, БИБЛИОТЕКА, КОНВЕРТЕР И ЗАПУСК -->
   <div class="tab-pane active" id="tabPane_files">
   <div class="card">
-    <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
+    <div id="dropzone" class="dropzone"
+         ondragover="event.preventDefault(); this.classList.add('dragover');"
+         ondragleave="this.classList.remove('dragover');"
+         ondrop="event.preventDefault(); this.classList.remove('dragover'); if(event.dataTransfer.files.length) handleFile(event.dataTransfer.files[0]);" onclick="document.getElementById('fileInput').click()">
       Перетащите файл <b>.gcode</b> / <b>.nc</b> или картинку <b>.png / .jpg</b> сюда
       <div id="fileName" class="file-name"></div>
     </div>
@@ -536,6 +539,7 @@ function switchTab(name) {
   if (pane) pane.classList.add('active');
   if (name === 'preview' && selectedFile) requestAnimationFrame(() => renderGcodePreview());
   if (name === 'editor') vecDraw();
+  if (name === 'console') { const lb = document.getElementById('logBox'); if (lb) lb.scrollTop = lb.scrollHeight; }
 }
 
 let selectedFile = null;
@@ -747,7 +751,7 @@ function handleFile(file) {
     document.getElementById('btnPreviewGcode').disabled = true;
     document.getElementById('btnFrameGcode').disabled = true;
     document.getElementById('btnDownloadGcode').disabled = true;
-    document.getElementById('gcodePreviewBox').style.display = 'none';
+    const _gpb = document.getElementById('gcodePreviewBox'); if (_gpb) _gpb.style.display = 'none';
     loadedImageName = file.name.replace(/\.[^.]+$/, '');
 
     const reader = new FileReader();
@@ -802,7 +806,7 @@ function handleFile(file) {
     document.getElementById('btnStart').disabled = false;
     document.getElementById('btnPreviewGcode').disabled = false;
   document.getElementById('btnFrameGcode').disabled = false;
-    if (document.getElementById('gcodePreviewBox').style.display === 'block') renderGcodePreview();
+    if (document.getElementById('gcodePreviewBox')?.style.display === 'block') renderGcodePreview();
   }
 }
 
@@ -1144,7 +1148,7 @@ function convertImageToGcode() {
   document.getElementById('btnPreviewGcode').disabled = false;
   document.getElementById('btnFrameGcode').disabled = false;
   document.getElementById('btnDownloadGcode').disabled = false;
-  if (document.getElementById('gcodePreviewBox').style.display === 'block') renderGcodePreview();
+  if (document.getElementById('gcodePreviewBox')?.style.display === 'block') renderGcodePreview();
 }
 
 function toggleGcodePreview() {
@@ -1582,6 +1586,46 @@ loadLibrary();
 loadCameras();
 setInterval(pollStatus, 500);
 setInterval(checkPort, 5000);
+
+// === Восстановление Drag-and-Drop ===
+(function initDnd() {
+  const dz = document.getElementById('dropzone');
+  if (!dz) return;
+
+  ['dragenter', 'dragover'].forEach(ev => {
+    dz.addEventListener(ev, e => {
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.add('dragover');
+    });
+  });
+
+  ['dragleave', 'drop'].forEach(ev => {
+    dz.addEventListener(ev, e => {
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.remove('dragover');
+    });
+  });
+
+  dz.addEventListener('drop', e => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  // Защита от случайного открытия файла браузером мимо рамки dropzone
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => {
+    if (e.target !== dz && !dz.contains(e.target)) {
+      e.preventDefault();
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        switchTab('files');
+        handleFile(e.dataTransfer.files[0]);
+      }
+    }
+  });
+})();
 </script>
 <script src="/static/editor.js"></script>
 </body>
