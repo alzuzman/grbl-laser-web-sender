@@ -545,6 +545,24 @@ def api_estop():
     return jsonify({"ok": True})
 
 
+@app.route("/editor")
+def editor_page():
+    return render_template("editor.html")
+
+@app.route("/api/save_generated", methods=["POST"])
+def api_save_generated():
+    data = request.get_json(silent=True) or {}
+    name = secure_filename(data.get("name") or "vector_drawing.gcode")
+    if not name.endswith(".gcode"):
+        name += ".gcode"
+    content = data.get("content", "")
+    if not content.strip():
+        return jsonify({"ok": False, "msg": "Пустой G-code"}), 400
+    full = os.path.join(LIBRARY_DIR, name)
+    with open(full, "w", encoding="utf-8") as f:
+        f.write(content)
+    return jsonify({"ok": True, "name": name})
+
 @app.route("/api/library", methods=["GET"])
 def api_library_list():
     files = []
