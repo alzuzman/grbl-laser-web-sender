@@ -168,16 +168,54 @@
     background-color: #181c24 !important;
     color: #e2e8f0 !important;
   }
+
+  .tabs-bar {
+    display: flex; gap: 6px; flex-wrap: wrap;
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 8px;
+  }
+  .tab-btn {
+    flex: 1; min-width: 145px; padding: 9px 12px; border-radius: 8px;
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    font-weight: 600; font-size: 13.5px; transition: all 0.15s;
+  }
+  .tab-btn:hover { color: var(--text); background: #212631; }
+  .tab-btn.active {
+    background: var(--primary); border-color: var(--primary); color: #fff;
+  }
+  .tab-pane { display: none; flex-direction: column; gap: 14px; }
+  .tab-pane.active { display: flex; }
+
+  .btn-tool.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+  .vec-workspace { display: grid; grid-template-columns: 1fr 280px; gap: 14px; margin-top: 12px; }
+  @media (max-width: 900px) { .vec-workspace { grid-template-columns: 1fr; } }
+  .vec-canvas-box {
+    background: #07090d; border: 1px solid var(--border); border-radius: 10px;
+    display: flex; justify-content: center; align-items: center; padding: 10px; overflow: auto;
+  }
+  #vecCanvas { width: 100%; max-width: 620px; height: auto; aspect-ratio: 1 / 1; display: block; background: #0b0e14; border: 1px solid #334155; cursor: crosshair; }
+  .shape-list {
+    max-height: 200px; overflow-y: auto; border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px; background: #0f1218; font-size: 12.5px;
+  }
+  .shape-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 4px 8px; border-radius: 6px; margin-bottom: 4px; background: #181c24; cursor: pointer;
+  }
+  .shape-item:hover { background: #212631; }
 </style>
 </head>
 <body>
 <img src="/static/wolf.webp" class="wolf-side wolf-left" id="wolfLeft" alt="Wolf Left">
 <img src="/static/wolf.webp" class="wolf-side wolf-right" id="wolfRight" alt="Wolf Right">
 <div class="container">
+
+  <!-- ПОСТОЯННАЯ ВЕРХНЯЯ ЗОНА УПРАВЛЕНИЯ -->
   <div class="card">
     <div class="header-row">
       <h1>Управление GRBL / Лазерным гравером</h1>
       <div class="row" style="gap: 8px;">
+        <button type="button" class="btn-sm btn-home" onclick="window.location.href='/editor'" title="Открыть векторный редактор">✏️ Векторный редактор</button>
         <button type="button" class="btn-sm" id="btnSoundToggle" onclick="toggleSound()" title="Включить/выключить звуковое оповещение">🔊 Звук: ВКЛ</button>
         <button type="button" class="btn-sm" onclick="playDoneSound()" title="Проверить звук завершения">🔔</button>
         <div id="statusBadge" class="status-badge">
@@ -211,43 +249,44 @@
     <div id="portErrText" class="port-err-text"></div>
   </div>
 
+
   <div class="card">
-    <div class="row" style="justify-content: space-between; align-items: center;">
-      <div class="jog-wrap">
-        <div class="jog-grid">
-          <div></div>
-          <button type="button" class="jog-btn" id="jogUp" onclick="jogMove(0, 1)" title="Вверх (Y+)">▲</button>
-          <div></div>
-          <button type="button" class="jog-btn" id="jogLeft" onclick="jogMove(-1, 0)" title="Влево (X-)">◀</button>
-          <button type="button" class="jog-btn" id="jogCenter" onclick="sendCmd('G0 X0 Y0')" title="В рабочий ноль (X0 Y0)">⌖</button>
-          <button type="button" class="jog-btn" id="jogRight" onclick="jogMove(1, 0)" title="Вправо (X+)">▶</button>
-          <div></div>
-          <button type="button" class="jog-btn" id="jogDown" onclick="jogMove(0, -1)" title="Вниз (Y-)">▼</button>
-          <div></div>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <div class="field">
-            <label>Шаг переезда (мм):</label>
-            <select id="jogStep" style="min-width: 115px;">
-              <option value="0.1">0.1 мм</option>
-              <option value="1">1 мм</option>
-              <option value="10" selected>10 мм</option>
-              <option value="50">50 мм</option>
-            </select>
-          </div>
-          <div class="coord-box">
-            Рабочий (WPos): <span class="coord-val" id="wposText">0.00, 0.00</span><br>
-            Машинный (MPos): <span class="coord-val" id="mposText">0.00, 0.00</span>
-          </div>
-        </div>
+    <div class="progress-wrap">
+      <div class="progress-bar" id="progressBar"></div>
+      <div class="progress-text" id="progressText">0.0% (0 / 0)</div>
+    </div>
+    <div class="time-row">
+      <div>Прошло: <span class="time-val" id="elapsedText">00:00:00</span></div>
+      <div>Осталось: <span class="time-val" id="etaText">--:--:--</span></div>
+    </div>
+
+    <div class="row" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); justify-content: space-between; gap: 12px;">
+      <div class="row" style="gap: 6px;">
+        <span style="font-size: 13px; color: var(--muted);">⚡ Скорость:</span>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('feed_minus')" disabled>-10%</button>
+        <button type="button" class="btn-sm ov-btn" id="btnFeedOvVal" onclick="sendOverride('feed_reset')" title="Сбросить скорость в 100%" disabled>100%</button>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('feed_plus')" disabled>+10%</button>
       </div>
-      <div style="display:flex; flex-direction:column; gap:8px;">
-        <button type="button" class="btn-focus" id="btnFocusLaser" onclick="toggleFocusBeam()" title="Включить слабый луч (1%) на 4 секунды для наведения и фокусировки">🔦 Тест луча (1%)</button>
-        <button type="button" class="btn-zero" id="btnZeroHere" onclick="setZeroHere()" title="Установить текущую позицию каретки как X0 Y0">📍 Ноль здесь</button>
+      <div class="row" style="gap: 6px;">
+        <span style="font-size: 13px; color: var(--muted);">🔥 Мощность:</span>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('laser_minus')" disabled>-10%</button>
+        <button type="button" class="btn-sm ov-btn" id="btnLaserOvVal" onclick="sendOverride('laser_reset')" title="Сбросить мощность в 100%" disabled>100%</button>
+        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('laser_plus')" disabled>+10%</button>
       </div>
     </div>
   </div>
 
+  <!-- ПАНЕЛЬ ВКЛАДОК -->
+  <div class="tabs-bar">
+    <button type="button" class="tab-btn active" id="tabBtn_files" onclick="switchTab('files')">📂 1. Файл и Конвертер</button>
+    <button type="button" class="tab-btn" id="tabBtn_pos" onclick="switchTab('pos')">🎯 2. Позиция и Камера</button>
+    <button type="button" class="tab-btn" id="tabBtn_preview" onclick="switchTab('preview')">👁 3. 2D-предпросмотр</button>
+    <button type="button" class="tab-btn" id="tabBtn_console" onclick="switchTab('console')">💻 4. Консоль и Лог</button>
+    <button type="button" class="tab-btn" id="tabBtn_editor" onclick="switchTab('editor')">✏️ 5. Редактор</button>
+  </div>
+
+  <!-- ВКЛАДКА 1: ФАЙЛЫ, БИБЛИОТЕКА, КОНВЕРТЕР И ЗАПУСК -->
+  <div class="tab-pane active" id="tabPane_files">
   <div class="card">
     <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
       Перетащите файл <b>.gcode</b> / <b>.nc</b> или картинку <b>.png / .jpg</b> сюда
@@ -330,12 +369,78 @@
         <span style="font-size: 13px; color: var(--muted);">%</span>
         <button id="btnFrameGcode" onclick="runFrameOutline()" disabled>🔲 Обводка контура</button>
       </div>
-      <button id="btnPreviewGcode" onclick="toggleGcodePreview()" disabled>👁 Предпросмотр G-code</button>
+      <button id="btnPreviewGcode" onclick="switchTab('preview')" disabled>👁 Предпросмотр G-code</button>
       <label style="font-size: 13px; color: var(--muted);">Со строки №:</label>
       <input type="number" id="startLineInput" value="1" min="1" step="1" style="width: 95px;" title="С какой рабочей строки G-code начать выполнение">
       <button class="btn-primary" id="btnStart" onclick="startJob()" disabled>▶ Запустить гравировку</button>
     </div>
 
+  </div>
+  </div>
+
+  <!-- ВКЛАДКА 2: ПОЗИЦИОНИРОВАНИЕ (JOG, G54) И ВЕБ-КАМЕРА -->
+  <div class="tab-pane" id="tabPane_pos">
+  <div class="card">
+    <div class="row" style="justify-content: space-between; align-items: center;">
+      <div class="jog-wrap">
+        <div class="jog-grid">
+          <div></div>
+          <button type="button" class="jog-btn" id="jogUp" onclick="jogMove(0, 1)" title="Вверх (Y+)">▲</button>
+          <div></div>
+          <button type="button" class="jog-btn" id="jogLeft" onclick="jogMove(-1, 0)" title="Влево (X-)">◀</button>
+          <button type="button" class="jog-btn" id="jogCenter" onclick="sendCmd('G0 X0 Y0')" title="В рабочий ноль (X0 Y0)">⌖</button>
+          <button type="button" class="jog-btn" id="jogRight" onclick="jogMove(1, 0)" title="Вправо (X+)">▶</button>
+          <div></div>
+          <button type="button" class="jog-btn" id="jogDown" onclick="jogMove(0, -1)" title="Вниз (Y-)">▼</button>
+          <div></div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <div class="field">
+            <label>Шаг переезда (мм):</label>
+            <select id="jogStep" style="min-width: 115px;">
+              <option value="0.1">0.1 мм</option>
+              <option value="1">1 мм</option>
+              <option value="10" selected>10 мм</option>
+              <option value="50">50 мм</option>
+            </select>
+          </div>
+          <div class="coord-box">
+            Рабочий (WPos): <span class="coord-val" id="wposText">0.00, 0.00</span><br>
+            Машинный (MPos): <span class="coord-val" id="mposText">0.00, 0.00</span>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button type="button" class="btn-focus" id="btnFocusLaser" onclick="toggleFocusBeam()" title="Включить слабый луч (1%) на 4 секунды для наведения и фокусировки">🔦 Тест луча (1%)</button>
+        <button type="button" class="btn-zero" id="btnZeroHere" onclick="setZeroHere()" title="Установить текущую позицию каретки как X0 Y0">📍 Ноль здесь</button>
+      </div>
+    </div>
+  </div>
+
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h2>📹 Веб-камера контроля</h2>
+      <div class="row" style="gap: 8px;">
+        <select id="camSelect" style="min-width: 140px; padding: 5px 10px; font-size: 13px;">
+          <option value="">Поиск камер...</option>
+        </select>
+        <button type="button" class="btn-sm" onclick="loadCameras()" title="Обновить список камер">↻</button>
+        <button type="button" class="btn-sm" id="btnRotateCam" onclick="rotateCam()" title="Повернуть изображение на 180°">🔄 180°</button>
+        <button type="button" class="btn-sm btn-primary" id="btnToggleCam" onclick="toggleCamera()">▶ Включить</button>
+      </div>
+    </div>
+    <div id="camWrap" class="cam-wrap">
+      <img id="camStream" alt="Видеопоток с камеры">
+    </div>
+  </div>
+
+  </div>
+
+  <!-- ВКЛАДКА 3: 2D-ПРЕДПРОСМОТР ТРАЕКТОРИИ -->
+  <div class="tab-pane" id="tabPane_preview">
+  <div class="card">
+    <h2>👁 2D-предпросмотр траектории и прогресса</h2>
     <div id="gcodePreviewBox" class="preview-modal">
       <div class="preview-header">
         <span id="gcodeBoundsText">Габариты: —</span>
@@ -355,30 +460,12 @@
     <div class="error-box" id="errorBox"><span class="error-empty">Ошибок со стороны контроллера нет</span></div>
   </div>
 
-  <div class="card">
-    <div class="progress-wrap">
-      <div class="progress-bar" id="progressBar"></div>
-      <div class="progress-text" id="progressText">0.0% (0 / 0)</div>
-    </div>
-    <div class="time-row">
-      <div>Прошло: <span class="time-val" id="elapsedText">00:00:00</span></div>
-      <div>Осталось: <span class="time-val" id="etaText">--:--:--</span></div>
-    </div>
+  </div>
 
-    <div class="row" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); justify-content: space-between; gap: 12px;">
-      <div class="row" style="gap: 6px;">
-        <span style="font-size: 13px; color: var(--muted);">⚡ Скорость:</span>
-        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('feed_minus')" disabled>-10%</button>
-        <button type="button" class="btn-sm ov-btn" id="btnFeedOvVal" onclick="sendOverride('feed_reset')" title="Сбросить скорость в 100%" disabled>100%</button>
-        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('feed_plus')" disabled>+10%</button>
-      </div>
-      <div class="row" style="gap: 6px;">
-        <span style="font-size: 13px; color: var(--muted);">🔥 Мощность:</span>
-        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('laser_minus')" disabled>-10%</button>
-        <button type="button" class="btn-sm ov-btn" id="btnLaserOvVal" onclick="sendOverride('laser_reset')" title="Сбросить мощность в 100%" disabled>100%</button>
-        <button type="button" class="btn-sm ov-btn" onclick="sendOverride('laser_plus')" disabled>+10%</button>
-      </div>
-    </div>
+  <!-- ВКЛАДКА 4: КОНСОЛЬ И ЛОГ -->
+  <div class="tab-pane" id="tabPane_console">
+  <div class="card">
+    <h2>💻 Консоль и журнал GRBL</h2>
     <div class="log-box" id="logBox"></div>
     <div class="row" style="margin-top: 10px; gap: 8px;">
       <input type="text" id="consoleInput" placeholder="Команда GRBL (например: $$, $32=1, G0 X10 Y10)..." style="flex: 1;" onkeydown="handleConsoleKey(event)">
@@ -388,24 +475,76 @@
     </div>
   </div>
 
-  <div class="card">
-    <div class="row" style="justify-content: space-between;">
-      <h2>📹 Веб-камера контроля</h2>
-      <div class="row" style="gap: 8px;">
-        <select id="camSelect" style="min-width: 140px; padding: 5px 10px; font-size: 13px;">
-          <option value="">Поиск камер...</option>
-        </select>
-        <button type="button" class="btn-sm" onclick="loadCameras()" title="Обновить список камер">↻</button>
-        <button type="button" class="btn-sm" id="btnRotateCam" onclick="rotateCam()" title="Повернуть изображение на 180°">🔄 180°</button>
-        <button type="button" class="btn-sm btn-primary" id="btnToggleCam" onclick="toggleCamera()">▶ Включить</button>
+  </div>
+  <!-- ВКЛАДКА 5: ВЕКТОРНЫЙ РЕДАКТОР -->
+  <div class="tab-pane" id="tabPane_editor">
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <div class="row" style="gap: 6px;">
+          <button type="button" class="btn-tool" id="tool_move" onclick="vecSetTool('move')">🖐 Переместить</button>
+          <button type="button" class="btn-tool active" id="tool_line" onclick="vecSetTool('line')">📏 Линия</button>
+          <button type="button" class="btn-tool" id="tool_rect" onclick="vecSetTool('rect')">⬜ Прямоугольник</button>
+          <button type="button" class="btn-tool" id="tool_circle" onclick="vecSetTool('circle')">⭕ Окружность</button>
+          <button type="button" class="btn-tool" id="tool_point" onclick="vecSetTool('point')">📍 Точка</button>
+          <button type="button" class="btn-tool" id="tool_text" onclick="vecSetTool('text')">🔤 Текст</button>
+          <button type="button" onclick="vecGenGrid()" style="border-color:#f59e0b; color:#fcd34d;">📐 Сетка стола</button>
+        </div>
+        <div class="row" style="gap: 6px;">
+          <input type="text" id="vecOutName" value="vector_cut.gcode" style="width: 155px; padding: 7px 10px;">
+          <button type="button" class="btn-primary" onclick="vecTransferToSender()">🚀 В сендер</button>
+        </div>
       </div>
-    </div>
-    <div id="camWrap" class="cam-wrap">
-      <img id="camStream" alt="Видеопоток с камеры">
+
+      <div class="row" style="justify-content: space-between;">
+        <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="vecSnapGrid" checked> Привязка к сетке
+        </label>
+        <div class="row" style="gap: 6px;">
+          <button type="button" class="btn-sm" onclick="vecUndo()">↩ Отменить</button>
+          <button type="button" class="btn-sm" onclick="vecClear()" style="color:#fca5a5;">🗑 Очистить</button>
+        </div>
+      </div>
+
+      <div class="vec-workspace">
+        <div class="vec-canvas-box">
+          <canvas id="vecCanvas" width="620" height="620"></canvas>
+        </div>
+        <div>
+          <div class="row" style="gap:8px; margin-bottom:10px;">
+            <div class="field" style="flex:1;"><label>Поле X (мм):</label><input type="number" id="vecBedW" value="100" min="10" max="1000" onchange="vecOnBedChange()"></div>
+            <div class="field" style="flex:1;"><label>Поле Y (мм):</label><input type="number" id="vecBedH" value="100" min="10" max="1000" onchange="vecOnBedChange()"></div>
+          </div>
+          <div class="field" style="margin-bottom:10px;"><label>Шаг сетки (мм):</label>
+            <select id="vecGridStep" onchange="vecDraw()">
+              <option value="1">1 мм</option><option value="2">2 мм</option>
+              <option value="5" selected>5 мм</option><option value="10">10 мм</option>
+            </select>
+          </div>
+          <div class="row" style="gap:8px; margin-bottom:10px;">
+            <div class="field" style="flex:1;"><label>Скорость (мм/мин):</label><input type="number" id="vecFeed" value="800" min="10" max="10000"></div>
+            <div class="field" style="flex:1;"><label>Мощность (S):</label><input type="number" id="vecPower" value="800" min="1" max="10000"></div>
+          </div>
+          <div class="field" style="margin-bottom:10px;"><label>Проходов:</label><input type="number" id="vecPasses" value="1" min="1" max="50"></div>
+          <div class="field" style="margin-bottom:10px;"><label>Курсор: <b id="vecCursorMm" style="color:var(--text);">0.0, 0.0 мм</b></label></div>
+          <div class="field"><label>Элементы (<span id="vecShapeCount">0</span>):</label><div class="shape-list" id="vecShapeList"></div></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
+
 <script>
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  const btn = document.getElementById('tabBtn_' + name);
+  const pane = document.getElementById('tabPane_' + name);
+  if (btn) btn.classList.add('active');
+  if (pane) pane.classList.add('active');
+  if (name === 'preview' && selectedFile) renderGcodePreview();
+  if (name === 'editor') vecDraw();
+}
+
 let selectedFile = null;
 let loadedImage = null;
 let loadedImageName = 'image';
@@ -562,6 +701,19 @@ async function deleteFromLibrary() {
   if (!name || !confirm(`Удалить файл "${name}" с сервера?`)) return;
   await fetch(`/api/library/${encodeURIComponent(name)}`, { method: 'DELETE' });
   await loadLibrary();
+const urlParams = new URLSearchParams(window.location.search);
+const autoLoadFile = urlParams.get('load');
+if (autoLoadFile) {
+  fetch(`/api/library/${encodeURIComponent(autoLoadFile)}`)
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok) {
+        const blob = new Blob([d.content], { type: 'text/plain' });
+        handleFile(new File([blob], d.name, { type: 'text/plain' }));
+        window.history.replaceState({}, '', '/');
+      }
+    });
+}
 }
 
 async function loadPorts() {
@@ -872,7 +1024,12 @@ async function runFrameOutline() {
 
   const res = await fetch('/api/start', { method: 'POST', body: form });
   const data = await res.json();
-  if (!data.ok) alert(data.msg); else loadLibrary();
+  if (!data.ok) {
+    alert(data.msg);
+  } else {
+    loadLibrary();
+    switchTab('preview');
+  }
 }
 
 function updateDims() {
@@ -1374,7 +1531,7 @@ async function pollStatus() {
       const el = document.getElementById(id);
       if (el) el.disabled = st.running;
     });
-    if (document.getElementById('gcodePreviewBox').style.display === 'block' && selectedFile) {
+    if (document.getElementById('tabPane_preview').classList.contains('active') && selectedFile) {
       renderGcodePreview(st.current_line);
     }
 
@@ -1433,5 +1590,6 @@ loadCameras();
 setInterval(pollStatus, 500);
 setInterval(checkPort, 5000);
 </script>
+<script src="/static/editor.js"></script>
 </body>
 </html>
