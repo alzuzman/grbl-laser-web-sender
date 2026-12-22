@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Векторный редактор — GRBL Laser Sender</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1218; --card: #181c24; --border: #2a313d;
+      --text: #e2e8f0; --muted: #94a3b8; --primary: #3b82f6;
+      --success: #10b981;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; }
+    .container { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 19px; }
+    button, input, select {
+      padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: #212631; color: var(--text); font-size: 13.5px; cursor: pointer;
+    }
+    input[type="number"], input[type="text"] { background: #0f1218; cursor: text; }
+    button:hover { border-color: #475569; }
+    .btn-success { background: var(--success); border-color: var(--success); color: #052e16; font-weight: 700; }
+    .btn-tool.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+    .workspace { display: grid; grid-template-columns: 1fr 290px; gap: 14px; }
+    @media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } }
+    .canvas-box {
+      background: #07090d; border: 1px solid var(--border); border-radius: 10px;
+      display: flex; justify-content: center; align-items: center; padding: 12px; overflow: auto;
+    }
+    canvas { background: #0b0e14; border: 1px solid #334155; cursor: crosshair; }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    .shape-list {
+      max-height: 220px; overflow-y: auto; border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px; background: #0f1218; font-size: 12.5px;
+    }
+    .shape-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 5px 8px; border-radius: 6px; margin-bottom: 4px; background: #181c24;
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="card row" style="justify-content: space-between;">
+    <div class="row">
+      <button onclick="window.location.href='/'">⬅️ Назад в сендер</button>
+      <h1>✏️ Векторный редактор</h1>
+    </div>
+    <div class="row">
+      <input type="text" id="outName" value="vector_cut.gcode" style="width: 170px;">
+      <button class="btn-success" onclick="sendToSender()">🚀 Передать в сендер</button>
+    </div>
+  </div>
+  <div class="card row" style="justify-content: space-between;">
+    <div class="row">
+      <button class="btn-tool" id="tool_move" onclick="setTool('move')">🖐 Переместить</button>
+      <button class="btn-tool active" id="tool_line" onclick="setTool('line')">📏 Линия</button>
+      <button class="btn-tool" id="tool_rect" onclick="setTool('rect')">⬜ Прямоугольник</button>
+      <button class="btn-tool" id="tool_circle" onclick="setTool('circle')">⭕ Окружность</button>
+      <button class="btn-tool" id="tool_point" onclick="setTool('point')">📍 Точка</button>
+      <button class="btn-tool" id="tool_text" onclick="setTool('text')">🔤 Текст</button>
+    </div>
+    <div class="row">
+      <label style="font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+        <input type="checkbox" id="snapGrid" checked> Привязка к сетке
+      </label>
+      <button onclick="undoShape()">↩ Отменить</button>
+      <button onclick="clearAll()" style="color:#fca5a5;">🗑 Очистить</button>
+    </div>
+  </div>
+  <div class="workspace">
+    <div class="canvas-box"><canvas id="vecCanvas" width="660" height="660"></canvas></div>
+    <div class="card">
+      <div class="row" style="gap:8px;">
+        <div class="field" style="flex:1;"><label>Поле X (мм):</label><input type="number" id="bedW" value="100" min="10" max="1000" onchange="draw()"></div>
+        <div class="field" style="flex:1;"><label>Поле Y (мм):</label><input type="number" id="bedH" value="100" min="10" max="1000" onchange="draw()"></div>
+      </div>
+      <div class="field"><label>Шаг сетки (мм):</label>
+        <select id="gridStep" onchange="draw()">
+          <option value="1">1 мм</option><option value="2">2 мм</option>
+          <option value="5" selected>5 мм</option><option value="10">10 мм</option>
+        </select>
+      </div>
+      <hr style="border:0; border-top:1px solid var(--border); margin:12px 0;">
+      <div class="row" style="gap:8px;">
+        <div class="field" style="flex:1;"><label>Скорость (мм/мин):</label><input type="number" id="vecFeed" value="800" min="10" max="10000"></div>
+        <div class="field" style="flex:1;"><label>Мощность (S):</label><input type="number" id="vecPower" value="800" min="1" max="10000"></div>
+      </div>
+      <div class="field"><label>Проходов:</label><input type="number" id="vecPasses" value="1" min="1" max="50"></div>
+      <div class="field"><label>Курсор: <b id="cursorMm" style="color:var(--text);">0.0, 0.0 мм</b></label></div>
+      <div class="field"><label>Элементы (<span id="shapeCount">0</span>):</label><div class="shape-list" id="shapeList"></div></div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('vecCanvas');
+const ctx = canvas.getContext('2d');
+let tool = 'line', shapes = [], isDrawing = false, startPt = null, curPt = null, selectedIdx = -1, dragOffset = null;
+
+const FONT = {
+  'A': [[[0,0],[2,6],[4,0]], [[0.7,2],[3.3,2]]],
+  'B': [[[0,0],[0,6],[3,6],[4,5],[4,4],[3,3],[0,3]], [[3,3],[4,2],[4,1],[3,0],[0,0]]],
+  'C': [[[4,5],[3,6],[1,6],[0,5],[0,1],[1,0],[3,0],[4,1]]],
+  'D': [[[0,0],[0,6],[2.5,6],[4,4.5],[4,1.5],[2.5,0],[0,0]]],
+  'E': [[[4,6],[0,6],[0,0],[4,0]], [[0,3],[3,3]]],
+  'F': [[[4,6],[0,6],[0,0]], [[0,3],[3,3]]],
+  'G': [[[4,5],[3,6],[1,6],[0,5],[0,1],[1,0],[3,0],[4,1],[4,3],[2,3]]],
+  'H': [[[0,0],[0,6]], [[4,0],[4,6]], [[0,3],[4,3]]],
+  'I': [[[1,6],[3,6]], [[2,6],[2,0]], [[1,0],[3,0]]],
+  'J': [[[4,6],[4,1],[3,0],[1,0],[0,1]]],
+  'K': [[[0,0],[0,6]], [[4,6],[0,3],[4,0]]],
+  'L': [[[0,6],[0,0],[4,0]]],
+  'M': [[[0,0],[0,6],[2,3],[4,6],[4,0]]],
+  'N': [[[0,0],[0,6],[4,0],[4,6]]],
+  'O': [[[1,0],[3,0],[4,1],[4,5],[3,6],[1,6],[0,5],[0,1],[1,0]]],
+  'P': [[[0,0],[0,6],[3,6],[4,5],[4,4],[3,3],[0,3]]],
+  'R': [[[0,0],[0,6],[3,6],[4,5],[4,4],[3,3],[0,3]], [[2,3],[4,0]]],
+  'S': [[[4,5],[3,6],[1,6],[0,5],[0,4],[1,3],[3,3],[4,2],[4,1],[3,0],[1,0],[0,1]]],
+  'T': [[[0,6],[4,6]], [[2,6],[2,0]]],
+  'U': [[[0,6],[0,1],[1,0],[3,0],[4,1],[4,6]]],
+  'V': [[[0,6],[2,0],[4,6]]],
+  'W': [[[0,6],[1,0],[2,3],[3,0],[4,6]]],
+  'X': [[[0,6],[4,0]], [[0,0],[4,6]]],
+  'Y': [[[0,6],[2,3],[4,6]], [[2,3],[2,0]]],
+  'Z': [[[0,6],[4,6],[0,0],[4,0]]],
+  '0': [[[1,0],[3,0],[4,1],[4,5],[3,6],[1,6],[0,5],[0,1],[1,0]]],
+  '1': [[[1,4.5],[2,6],[2,0]], [[1,0],[3,0]]],
+  '2': [[[0,5],[1,6],[3,6],[4,5],[4,3.5],[0,0],[4,0]]],
+  '3': [[[0,5],[1,6],[3,6],[4,5],[4,4],[3,3],[1.5,3]], [[3,3],[4,2],[4,1],[3,0],[1,0],[0,1]]],
+  '4': [[[3,0],[3,6],[0,2],[4,2]]],
+  '5': [[[4,6],[0,6],[0,3.5],[3,3.5],[4,2.5],[4,1],[3,0],[1,0],[0,1]]],
+  '6': [[[3,6],[1,6],[0,5],[0,1],[1,0],[3,0],[4,1],[4,2.5],[3,3.5],[0,3.5]]],
+  '7': [[[0,6],[4,6],[1.5,0]]],
+  '8': [[[1,3],[0,4],[0,5],[1,6],[3,6],[4,5],[4,4],[3,3],[1,3],[0,2],[0,1],[1,0],[3,0],[4,1],[4,2],[3,3]]],
+  '9': [[[4,3],[1,3],[0,4],[0,5],[1,6],[3,6],[4,5],[4,1],[3,0],[1,0]]],
+  '-': [[[0.5,3],[3.5,3]]], '+': [[[2,1.5],[2,4.5]], [[0.5,3],[3.5,3]]],
+  '.': [[[1.8,0],[2.2,0],[2.2,0.4],[1.8,0.4],[1.8,0]]], ' ': []
+};
+
+function distToSeg(px, py, x1, y1, x2, y2) {
+  const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+  if (l2 === 0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+}
+
+function findShapeAt(mx, my) {
+  const tol = 3.0;
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const s = shapes[i];
+    if (s.type === 'point' && Math.hypot(mx - s.x, my - s.y) <= tol) return i;
+    if (s.type === 'line' && distToSeg(mx, my, s.x1, s.y1, s.x2, s.y2) <= tol) return i;
+    if (s.type === 'circle' && Math.abs(Math.hypot(mx - s.cx, my - s.cy) - s.r) <= tol) return i;
+    if (s.type === 'rect') {
+      const onX = (mx >= s.x1 - tol && mx <= s.x2 + tol) && (Math.abs(my - s.y1) <= tol || Math.abs(my - s.y2) <= tol);
+      const onY = (my >= s.y1 - tol && my <= s.y2 + tol) && (Math.abs(mx - s.x1) <= tol || Math.abs(mx - s.x2) <= tol);
+      if (onX || onY) return i;
+    }
+    if (s.type === 'text') {
+      const w = s.text.length * (s.h / 6.0) * 5.2;
+      if (mx >= s.x - tol && mx <= s.x + w + tol && my >= s.y - tol && my <= s.y + s.h + tol) return i;
+    }
+  }
+  return -1;
+}
+
+function moveShapeTo(s, nx, ny) {
+  if (s.type === 'point') { s.x = +nx.toFixed(2); s.y = +ny.toFixed(2); }
+  else if (s.type === 'circle') { s.cx = +nx.toFixed(2); s.cy = +ny.toFixed(2); }
+  else if (s.type === 'text') { s.x = +nx.toFixed(2); s.y = +ny.toFixed(2); }
+  else if (s.type === 'line') {
+    const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+    s.x1 = +nx.toFixed(2); s.y1 = +ny.toFixed(2);
+    s.x2 = +(nx + dx).toFixed(2); s.y2 = +(ny + dy).toFixed(2);
+  } else if (s.type === 'rect') {
+    const w = s.x2 - s.x1, h = s.y2 - s.y1;
+    s.x1 = +nx.toFixed(2); s.y1 = +ny.toFixed(2);
+    s.x2 = +(nx + w).toFixed(2); s.y2 = +(ny + h).toFixed(2);
+  }
+}
+
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('.btn-tool').forEach(b => b.classList.remove('active'));
+  document.getElementById('tool_' + t).classList.add('active');
+}
+
+function getScale() {
+  const bw = parseFloat(document.getElementById('bedW').value) || 100;
+  const bh = parseFloat(document.getElementById('bedH').value) || 100;
+  const pad = 25;
+  return { bw, bh, pad, scale: Math.min((canvas.width - pad * 2) / bw, (canvas.height - pad * 2) / bh) };
+}
+
+function toMm(cx, cy) {
+  const { bh, pad, scale } = getScale();
+  let x = (cx - pad) / scale, y = bh - (cy - pad) / scale;
+  if (document.getElementById('snapGrid').checked) {
+    const step = parseFloat(document.getElementById('gridStep').value) || 5;
+    x = Math.round(x / step) * step; y = Math.round(y / step) * step;
+  }
+  return { x: +x.toFixed(2), y: +y.toFixed(2) };
+}
+
+function toPx(mx, my) {
+  const { bh, pad, scale } = getScale();
+  return { x: pad + mx * scale, y: pad + (bh - my) * scale };
+}
+
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const pt = toMm(e.clientX - rect.left, e.clientY - rect.top);
+  document.getElementById('cursorMm').textContent = `${pt.x.toFixed(1)}, ${pt.y.toFixed(1)} мм`;
+  if (isDrawing) {
+    if (tool === 'move' && selectedIdx >= 0 && dragOffset) {
+      moveShapeTo(shapes[selectedIdx], pt.x - dragOffset.dx, pt.y - dragOffset.dy);
+      updateList();
+    } else {
+      curPt = pt;
+    }
+    draw();
+  }
+});
+
+canvas.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const rect = canvas.getBoundingClientRect();
+  const rawPt = toMm(e.clientX - rect.left, e.clientY - rect.top);
+  if (tool === 'move') {
+    const idx = findShapeAt(rawPt.x, rawPt.y);
+    selectedIdx = idx;
+    if (idx >= 0) {
+      const s = shapes[idx];
+      const baseX = (s.type === 'circle') ? s.cx : (s.x1 !== undefined ? s.x1 : s.x);
+      const baseY = (s.type === 'circle') ? s.cy : (s.y1 !== undefined ? s.y1 : s.y);
+      dragOffset = { dx: rawPt.x - baseX, dy: rawPt.y - baseY };
+      isDrawing = true;
+    }
+    updateList(); draw();
+    return;
+  }
+  const pt = rawPt;
+  if (tool === 'point') { shapes.push({ type: 'point', x: pt.x, y: pt.y }); updateList(); draw(); return; }
+  if (tool === 'text') {
+    const txt = prompt('Введите текст (латиница / цифры):', 'AUDIO');
+    if (!txt) return;
+    const hMm = parseFloat(prompt('Высота букв (мм):', '6')) || 6;
+    shapes.push({ type: 'text', x: pt.x, y: pt.y, text: txt.toUpperCase(), h: hMm });
+    updateList(); draw(); return;
+  }
+  isDrawing = true; startPt = pt; curPt = pt;
+});
+
+canvas.addEventListener('mouseup', () => {
+  if (!isDrawing) return;
+  isDrawing = false;
+  if (tool === 'move') { dragOffset = null; return; }
+  if (!startPt || !curPt || (startPt.x === curPt.x && startPt.y === curPt.y)) return;
+  if (tool === 'line') shapes.push({ type: 'line', x1: startPt.x, y1: startPt.y, x2: curPt.x, y2: curPt.y });
+  else if (tool === 'rect') shapes.push({ type: 'rect', x1: Math.min(startPt.x, curPt.x), y1: Math.min(startPt.y, curPt.y), x2: Math.max(startPt.x, curPt.x), y2: Math.max(startPt.y, curPt.y) });
+  else if (tool === 'circle') {
+    const r = +Math.hypot(curPt.x - startPt.x, curPt.y - startPt.y).toFixed(2);
+    if (r > 0) shapes.push({ type: 'circle', cx: startPt.x, cy: startPt.y, r });
+  }
+  startPt = null; curPt = null; updateList(); draw();
+});
+function undoShape() { shapes.pop(); updateList(); draw(); }
+function removeShape(idx) { shapes.splice(idx, 1); updateList(); draw(); }
+function clearAll() { if (confirm('Очистить весь холст?')) { shapes = []; updateList(); draw(); } }
+
+function updateList() {
+  document.getElementById('shapeCount').textContent = shapes.length;
+  const list = document.getElementById('shapeList');
+  list.innerHTML = '';
+  shapes.forEach((s, i) => {
+    let desc = '';
+    if (s.type === 'line') desc = `Линия (${s.x1},${s.y1})→(${s.x2},${s.y2})`;
+    if (s.type === 'rect') desc = `Прямоуг. ${(s.x2-s.x1).toFixed(1)}×${(s.y2-s.y1).toFixed(1)} мм`;
+    if (s.type === 'circle') desc = `Круг Ø${(s.r*2).toFixed(1)} мм`;
+    if (s.type === 'point') desc = `Точка (${s.x}, ${s.y})`;
+    if (s.type === 'text') desc = `Текст "${s.text}"`;
+    const div = document.createElement('div');
+    div.className = 'shape-item'; div.style.cursor = 'pointer'; div.onclick = () => { selectedIdx = i; draw(); };
+    div.innerHTML = `<span>${i + 1}. ${desc}</span><button onclick="removeShape(${i})" style="padding:2px 6px;">✕</button>`;
+    list.appendChild(div);
+  });
+}
+
+function drawShape(s, color = '#10b981') {
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2;
+  if (s.type === 'line') {
+    const p1 = toPx(s.x1, s.y1), p2 = toPx(s.x2, s.y2);
+    ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+  } else if (s.type === 'rect') {
+    const p1 = toPx(s.x1, s.y2), p2 = toPx(s.x2, s.y1);
+    ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
+  } else if (s.type === 'circle') {
+    const c = toPx(s.cx, s.cy), { scale } = getScale();
+    ctx.beginPath(); ctx.arc(c.x, c.y, s.r * scale, 0, Math.PI * 2); ctx.stroke();
+  } else if (s.type === 'point') {
+    const p = toPx(s.x, s.y);
+    ctx.beginPath(); ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2); ctx.fill();
+  } else if (s.type === 'text') {
+    const k = s.h / 6.0; let cursorX = s.x;
+    for (const ch of s.text) {
+      for (const poly of (FONT[ch] || FONT[' '])) {
+        ctx.beginPath();
+        poly.forEach((pt, idx) => {
+          const p = toPx(cursorX + pt[0] * k, s.y + pt[1] * k);
+          if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+      }
+      cursorX += 5.2 * k;
+    }
+  }
+}
+
+function draw() {
+  const { bw, bh, pad, scale } = getScale();
+  ctx.fillStyle = '#07090d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const step = parseFloat(document.getElementById('gridStep').value) || 5;
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx <= bw; gx += step) {
+    const p = toPx(gx, 0);
+    ctx.strokeStyle = (gx % 10 === 0) ? '#1e293b' : '#111622';
+    ctx.beginPath(); ctx.moveTo(p.x, pad); ctx.lineTo(p.x, pad + bh * scale); ctx.stroke();
+  }
+  for (let gy = 0; gy <= bh; gy += step) {
+    const p = toPx(0, gy);
+    ctx.strokeStyle = (gy % 10 === 0) ? '#1e293b' : '#111622';
+    ctx.beginPath(); ctx.moveTo(pad, p.y); ctx.lineTo(pad + bw * scale, p.y); ctx.stroke();
+  }
+  ctx.strokeStyle = '#3b82f6'; ctx.strokeRect(pad, pad, bw * scale, bh * scale);
+  const zero = toPx(0, 0); ctx.fillStyle = '#ef4444';
+  ctx.beginPath(); ctx.arc(zero.x, zero.y, 4, 0, Math.PI * 2); ctx.fill();
+
+  shapes.forEach((s, i) => drawShape(s, i === selectedIdx ? '#3b82f6' : '#10b981'));
+  if (isDrawing && startPt && curPt) {
+    if (tool === 'line') drawShape({ type: 'line', x1: startPt.x, y1: startPt.y, x2: curPt.x, y2: curPt.y }, '#f59e0b');
+    if (tool === 'rect') drawShape({ type: 'rect', x1: Math.min(startPt.x, curPt.x), y1: Math.min(startPt.y, curPt.y), x2: Math.max(startPt.x, curPt.x), y2: Math.max(startPt.y, curPt.y) }, '#f59e0b');
+    if (tool === 'circle') drawShape({ type: 'circle', cx: startPt.x, cy: startPt.y, r: +Math.hypot(curPt.x - startPt.x, curPt.y - startPt.y).toFixed(2) }, '#f59e0b');
+  }
+}
+
+function buildVectorGcode() {
+  const feed = parseInt(document.getElementById('vecFeed').value) || 800;
+  const power = parseInt(document.getElementById('vecPower').value) || 800;
+  const passes = parseInt(document.getElementById('vecPasses').value) || 1;
+  const lines = ['; Vector G-code generated by GRBL Laser Sender', 'G21', 'G90', 'G54', 'M4 S0'];
+
+  for (let pass = 0; pass < passes; pass++) {
+    lines.push(`; Pass ${pass + 1}/${passes}`);
+    for (const s of shapes) {
+      if (s.type === 'line') {
+        lines.push(`G0 X${s.x1.toFixed(3)} Y${s.y1.toFixed(3)}`, `G1 X${s.x2.toFixed(3)} Y${s.y2.toFixed(3)} S${power} F${feed}`, 'G1 S0');
+      } else if (s.type === 'rect') {
+        lines.push(`G0 X${s.x1.toFixed(3)} Y${s.y1.toFixed(3)}`, `G1 X${s.x2.toFixed(3)} Y${s.y1.toFixed(3)} S${power} F${feed}`, `G1 X${s.x2.toFixed(3)} Y${s.y2.toFixed(3)} S${power} F${feed}`, `G1 X${s.x1.toFixed(3)} Y${s.y2.toFixed(3)} S${power} F${feed}`, `G1 X${s.x1.toFixed(3)} Y${s.y1.toFixed(3)} S${power} F${feed}`, 'G1 S0');
+      } else if (s.type === 'circle') {
+        const segs = Math.max(24, Math.round(2 * Math.PI * s.r * 3));
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          const px = (s.cx + s.r * Math.cos(a)).toFixed(3), py = (s.cy + s.r * Math.sin(a)).toFixed(3);
+          lines.push(i === 0 ? `G0 X${px} Y${py}` : `G1 X${px} Y${py} S${power} F${feed}`);
+        }
+        lines.push('G1 S0');
+      } else if (s.type === 'point') {
+        lines.push(`G0 X${s.x.toFixed(3)} Y${s.y.toFixed(3)}`, `M3 S${power}`, 'G4 P0.35', 'M4 S0');
+      } else if (s.type === 'text') {
+        const k = s.h / 6.0; let cursorX = s.x;
+        for (const ch of s.text) {
+          for (const poly of (FONT[ch] || FONT[' '])) {
+            poly.forEach((pt, idx) => {
+              const px = (cursorX + pt[0] * k).toFixed(3), py = (s.y + pt[1] * k).toFixed(3);
+              lines.push(idx === 0 ? `G0 X${px} Y${py}` : `G1 X${px} Y${py} S${power} F${feed}`);
+            });
+            lines.push('G1 S0');
+          }
+          cursorX += 5.2 * k;
+        }
+      }
+    }
+  }
+  lines.push('M5', 'G0 X0 Y0');
+  return lines.join('\n');
+}
+
+async function sendToSender() {
+  if (shapes.length === 0) { alert('Нарисуйте хотя бы один элемент!'); return; }
+  const name = document.getElementById('outName').value.trim() || 'vector_cut.gcode';
+  const res = await fetch('/api/save_generated', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, content: buildVectorGcode() })
+  });
+  const data = await res.json();
+  if (!data.ok) { alert(data.msg || 'Ошибка сохранения'); return; }
+  window.location.href = `/?load=${encodeURIComponent(data.name)}`;
+}
+
+draw();
+</script>
+</body>
+</html>
