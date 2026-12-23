@@ -31,7 +31,7 @@ Lightweight, self-hosted web and desktop G-code sender for **GRBL 1.1** laser en
 ## Quick Start
 
 ### 1. Prebuilt Desktop Apps (Windows & Linux)
-Download the latest release from the **[Releases](../../releases)** page:
+Download the latest release from the **[Releases](https://github.com/alzuzman/grbl-laser-web-sender/releases)** page:
 * **Windows:** run `GRBL-Laser-Sender.exe`
 * **Linux (`x86_64` / `aarch64`):** `chmod +x GRBL-Laser-Sender-*.AppImage && ./GRBL-Laser-Sender-*.AppImage`
 
